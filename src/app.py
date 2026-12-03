@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import sqlite3
 import unicodedata
+import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+import ia as modulo_ia
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DADOS_DIR = BASE_DIR / "dados"
@@ -31,6 +35,26 @@ DIAS_SEMANA_PT = [
     "Sábado",
     "Domingo",
 ]
+DIAS_SEMANA_CURTO = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+MESES_PT = [
+    "",
+    "Janeiro",
+    "Fevereiro",
+    "Março",
+    "Abril",
+    "Maio",
+    "Junho",
+    "Julho",
+    "Agosto",
+    "Setembro",
+    "Outubro",
+    "Novembro",
+    "Dezembro",
+]
+
+# Pilha em memória para desfazer ações rápidas (exclusões e comandos de IA)
+UNDO_STORE: dict[str, dict[str, Any]] = {}
+MAX_UNDO_ITENS = 60
 
 
 # ---------------------------------------------------------------------------
@@ -53,6 +77,16 @@ def validar_data_iso(data_str: str) -> date:
             status_code=400,
             detail="Data inválida. Use o formato AAAA-MM-DD.",
         ) from exc
+
+
+def validar_mes_iso(mes_str: str) -> tuple[int, int]:
+    match = re.fullmatch(r"(\d{4})-(\d{2})", mes_str or "")
+    if not match:
+        raise HTTPException(status_code=400, detail="Mês inválido. Use AAAA-MM.")
+    ano, mes = int(match.group(1)), int(match.group(2))
+    if not (1 <= mes <= 12):
+        raise HTTPException(status_code=400, detail="Mês fora do intervalo 01..12.")
+    return ano, mes
 
 
 def gerar_slug(texto: str) -> str:
@@ -232,6 +266,84 @@ def sincronizar_producao_diaria(conn: sqlite3.Connection, data_str: str, produto
     )
 
 
+def capturar_snapshot_dia(conn: sqlite3.Connection, data_str: str) -> dict[str, Any]:
+    """Captura o estado completo de produção de uma data para suportar Desfazer em 1 toque."""
+    pd_rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM producao_diaria WHERE data = ?",
+            (data_str,),
+        ).fetchall()
+    ]
+    forn_rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM fornadas WHERE data = ? ORDER BY id ASC",
+            (data_str,),
+        ).fetchall()
+    ]
+    return {"data": data_str, "producao_diaria": pd_rows, "fornadas": forn_rows}
+
+
+def registrar_undo(snapshot: dict[str, Any], descricao: str) -> str:
+    undo_id = uuid.uuid4().hex[:12]
+    UNDO_STORE[undo_id] = {
+        "descricao": descricao,
+        "snapshot": snapshot,
+        "criado_em": agora_iso(),
+    }
+    if len(UNDO_STORE) > MAX_UNDO_ITENS:
+        mais_antigo = next(iter(UNDO_STORE))
+        UNDO_STORE.pop(mais_antigo, None)
+    return undo_id
+
+
+def restaurar_snapshot_dia(conn: sqlite3.Connection, snapshot: dict[str, Any]) -> str:
+    data_str = snapshot["data"]
+    conn.execute("DELETE FROM fornadas WHERE data = ?", (data_str,))
+    conn.execute("DELETE FROM producao_diaria WHERE data = ?", (data_str,))
+
+    for r in snapshot["producao_diaria"]:
+        conn.execute(
+            """
+            INSERT INTO producao_diaria
+                (data, produto_id, qtd_telas, un_por_tela, qtd_soltos, total_unidades, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                r["data"],
+                r["produto_id"],
+                r["qtd_telas"],
+                r["un_por_tela"],
+                r["qtd_soltos"],
+                r["total_unidades"],
+                r["updated_at"],
+            ),
+        )
+
+    for f in snapshot["fornadas"]:
+        conn.execute(
+            """
+            INSERT INTO fornadas
+                (data, produto_id, modo, qtd_telas, unidades_por_tela, soltos, total_unidades, origem, criado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f["data"],
+                f["produto_id"],
+                f["modo"],
+                f["qtd_telas"],
+                f["unidades_por_tela"],
+                f["soltos"],
+                f["total_unidades"],
+                f["origem"],
+                f["criado_em"],
+            ),
+        )
+
+    return data_str
+
+
 def serializar_produto(row: sqlite3.Row) -> dict:
     return {
         "id": row["id"],
@@ -303,6 +415,22 @@ class FornadaUpdate(BaseModel):
     soltos: int = Field(default=0, ge=0, le=50000)
     total_unidades: Optional[int] = Field(default=None, ge=1, le=100000)
     salvar_padrao: bool = False
+
+
+class ChatIARequest(BaseModel):
+    mensagem: str = Field(..., min_length=1, max_length=2000)
+    data: str = Field(default_factory=hoje_iso)
+    historico: list[dict[str, str]] = Field(default_factory=list)
+
+
+class ItemFotoConfirmado(BaseModel):
+    produto_id: str = Field(..., min_length=1)
+    quantidade: Optional[int] = Field(default=None, ge=1, le=100000)
+
+
+class AplicarFotoRequest(BaseModel):
+    data: str = Field(default_factory=hoje_iso)
+    itens: list[ItemFotoConfirmado] = Field(default_factory=list)
 
 
 def calcular_dados_fornada(
@@ -463,6 +591,260 @@ def formatar_resumo_texto(data_obj: date, producao: dict) -> str:
     return "\n".join(linhas)
 
 
+def calcular_estatisticas(conn: sqlite3.Connection, mes_str: str, data_ref_str: str) -> dict[str, Any]:
+    ano, mes = validar_mes_iso(mes_str)
+    data_ref = validar_data_iso(data_ref_str)
+    _, num_dias_mes = calendar.monthrange(ano, mes)
+    inicio_mes = f"{ano:04d}-{mes:02d}-01"
+    fim_mes = f"{ano:04d}-{mes:02d}-{num_dias_mes:02d}"
+
+    # 1. Mapa de calor do mês selecionado
+    rows_mes = conn.execute(
+        """
+        SELECT data, SUM(total_unidades) AS un, SUM(qtd_telas) AS telas
+        FROM producao_diaria
+        WHERE data BETWEEN ? AND ? AND total_unidades > 0
+        GROUP BY data
+        """,
+        (inicio_mes, fim_mes),
+    ).fetchall()
+    mapa_por_data = {r["data"]: (r["un"], r["telas"]) for r in rows_mes}
+    pico_mes = max((v[0] for v in mapa_por_data.values()), default=0)
+
+    primeiro_weekday = date(ano, mes, 1).weekday()  # 0=Seg .. 6=Dom
+    mapa_calor = []
+    total_un_mes = 0
+    total_telas_mes = 0
+    dias_com_producao = 0
+
+    for dia in range(1, num_dias_mes + 1):
+        d_obj = date(ano, mes, dia)
+        d_iso = d_obj.isoformat()
+        un, telas = mapa_por_data.get(d_iso, (0, 0))
+        if un > 0:
+            dias_com_producao += 1
+            total_un_mes += un
+            total_telas_mes += telas
+
+        if un <= 0 or pico_mes <= 0:
+            nivel = 0
+        else:
+            ratio = un / pico_mes
+            if ratio <= 0.25:
+                nivel = 1
+            elif ratio <= 0.50:
+                nivel = 2
+            elif ratio <= 0.75:
+                nivel = 3
+            else:
+                nivel = 4
+
+        mapa_calor.append(
+            {
+                "data": d_iso,
+                "dia": dia,
+                "dia_semana_idx": d_obj.weekday(),
+                "total_unidades": un,
+                "total_telas": telas,
+                "nivel": nivel,
+            }
+        )
+
+    # 2. Volume acumulado e média por dia da semana (todo histórico)
+    rows_hist_dias = conn.execute(
+        """
+        SELECT data, SUM(total_unidades) AS un, SUM(qtd_telas) AS telas
+        FROM producao_diaria
+        WHERE total_unidades > 0
+        GROUP BY data
+        """
+    ).fetchall()
+
+    soma_wd = [0] * 7
+    cont_wd = [0] * 7
+    for r in rows_hist_dias:
+        try:
+            wd = date.fromisoformat(r["data"]).weekday()
+        except ValueError:
+            continue
+        soma_wd[wd] += r["un"]
+        cont_wd[wd] += 1
+
+    volume_por_dia_semana = [
+        {
+            "dia_semana_idx": i,
+            "label": DIAS_SEMANA_CURTO[i],
+            "nome_completo": DIAS_SEMANA_PT[i],
+            "total_unidades": soma_wd[i],
+            "dias_registrados": cont_wd[i],
+            "media_unidades": round(soma_wd[i] / cont_wd[i]) if cont_wd[i] > 0 else 0,
+        }
+        for i in range(7)
+    ]
+
+    # 3. Média histórica para o dia da semana da data selecionada
+    wd_ref = data_ref.weekday()
+    rows_prod_hist = conn.execute(
+        """
+        SELECT pd.data, pd.produto_id, p.nome, pd.total_unidades
+        FROM producao_diaria pd
+        JOIN produtos p ON p.id = pd.produto_id
+        WHERE pd.total_unidades > 0
+        """
+    ).fetchall()
+
+    prod_wd_soma: dict[str, dict[str, Any]] = {}
+    for r in rows_prod_hist:
+        try:
+            if date.fromisoformat(r["data"]).weekday() != wd_ref:
+                continue
+        except ValueError:
+            continue
+        entry = prod_wd_soma.setdefault(
+            r["produto_id"],
+            {"produto_id": r["produto_id"], "nome": r["nome"], "soma": 0, "dias": 0},
+        )
+        entry["soma"] += r["total_unidades"]
+        entry["dias"] += 1
+
+    por_produto_wd = sorted(
+        [
+            {
+                "produto_id": v["produto_id"],
+                "nome": v["nome"],
+                "media_unidades": round(v["soma"] / v["dias"]),
+                "dias_base": v["dias"],
+            }
+            for v in prod_wd_soma.values()
+        ],
+        key=lambda x: (-x["media_unidades"], x["nome"]),
+    )[:8]
+
+    media_dia_semana_atual = {
+        "data_ref": data_ref_str,
+        "dia_semana": DIAS_SEMANA_PT[wd_ref],
+        "dia_semana_idx": wd_ref,
+        "media_total_unidades": volume_por_dia_semana[wd_ref]["media_unidades"],
+        "dias_base": volume_por_dia_semana[wd_ref]["dias_registrados"],
+        "por_produto": por_produto_wd,
+    }
+
+    # 4. Ranking de saída + Frequência no mês + Tendência (últimos 14 dias vs 14 anteriores)
+    rows_ranking = conn.execute(
+        """
+        SELECT
+            pd.produto_id,
+            p.nome,
+            p.categoria,
+            SUM(pd.total_unidades) AS total_unidades,
+            SUM(pd.qtd_telas) AS total_telas,
+            COUNT(DISTINCT pd.data) AS frequencia_dias
+        FROM producao_diaria pd
+        JOIN produtos p ON p.id = pd.produto_id
+        WHERE pd.data BETWEEN ? AND ? AND pd.total_unidades > 0
+        GROUP BY pd.produto_id, p.nome, p.categoria
+        ORDER BY total_unidades DESC, p.nome ASC
+        """,
+        (inicio_mes, fim_mes),
+    ).fetchall()
+
+    dt_fim_rec = data_ref
+    dt_ini_rec = data_ref - timedelta(days=13)
+    dt_fim_ant = dt_ini_rec - timedelta(days=1)
+    dt_ini_ant = dt_fim_ant - timedelta(days=13)
+
+    rec_rows = conn.execute(
+        """
+        SELECT produto_id, SUM(total_unidades) AS total
+        FROM producao_diaria
+        WHERE data BETWEEN ? AND ? AND total_unidades > 0
+        GROUP BY produto_id
+        """,
+        (dt_ini_rec.isoformat(), dt_fim_rec.isoformat()),
+    ).fetchall()
+    ant_rows = conn.execute(
+        """
+        SELECT produto_id, SUM(total_unidades) AS total
+        FROM producao_diaria
+        WHERE data BETWEEN ? AND ? AND total_unidades > 0
+        GROUP BY produto_id
+        """,
+        (dt_ini_ant.isoformat(), dt_fim_ant.isoformat()),
+    ).fetchall()
+    mapa_rec = {r["produto_id"]: r["total"] for r in rec_rows}
+    mapa_ant = {r["produto_id"]: r["total"] for r in ant_rows}
+
+    ranking_produtos = []
+    for r in rows_ranking:
+        pid = r["produto_id"]
+        recente = mapa_rec.get(pid, 0)
+        anterior = mapa_ant.get(pid, 0)
+        if anterior == 0:
+            tendencia = "estavel"
+            variacao_pct = 0
+        else:
+            diff_pct = round(((recente - anterior) / anterior) * 100)
+            variacao_pct = diff_pct
+            if diff_pct >= 10:
+                tendencia = "subindo"
+            elif diff_pct <= -10:
+                tendencia = "caindo"
+            else:
+                tendencia = "estavel"
+
+        ranking_produtos.append(
+            {
+                "produto_id": pid,
+                "nome": r["nome"],
+                "categoria": r["categoria"],
+                "total_unidades": r["total_unidades"],
+                "total_telas": r["total_telas"],
+                "frequencia_dias_mes": r["frequencia_dias"],
+                "tendencia": tendencia,
+                "variacao_pct": variacao_pct,
+            }
+        )
+
+    # 5. Divisão Balcão vs Encomenda (mês selecionado)
+    origem_rows = conn.execute(
+        """
+        SELECT origem, SUM(total_unidades) AS total
+        FROM fornadas
+        WHERE data BETWEEN ? AND ?
+        GROUP BY origem
+        """,
+        (inicio_mes, fim_mes),
+    ).fetchall()
+    mapa_origem = {r["origem"]: r["total"] for r in origem_rows}
+    balcao_un = mapa_origem.get("balcao", 0)
+    encomenda_un = mapa_origem.get("encomenda", 0)
+    soma_origem = balcao_un + encomenda_un
+    balcao_pct = round((balcao_un / soma_origem) * 100) if soma_origem > 0 else 0
+    encomenda_pct = (100 - balcao_pct) if soma_origem > 0 else 0
+
+    return {
+        "mes": mes_str,
+        "mes_label": f"{MESES_PT[mes]} / {ano}",
+        "primeiro_weekday": primeiro_weekday,
+        "resumo_mes": {
+            "total_unidades": total_un_mes,
+            "total_telas": total_telas_mes,
+            "dias_com_producao": dias_com_producao,
+            "media_por_dia_ativo": round(total_un_mes / dias_com_producao) if dias_com_producao > 0 else 0,
+        },
+        "mapa_calor": mapa_calor,
+        "volume_por_dia_semana": volume_por_dia_semana,
+        "media_dia_semana_atual": media_dia_semana_atual,
+        "ranking_produtos": ranking_produtos,
+        "balcao_vs_encomenda": {
+            "balcao_unidades": balcao_un,
+            "encomenda_unidades": encomenda_un,
+            "balcao_pct": balcao_pct,
+            "encomenda_pct": encomenda_pct,
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # Aplicação FastAPI
 # ---------------------------------------------------------------------------
@@ -475,7 +857,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Panificadora São Pedro — Controle de Produção",
-    version="1.0.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
@@ -634,8 +1016,25 @@ def atualizar_produto(produto_id: str, payload: ProdutoUpdate):
     return serializar_produto(atualizado)
 
 
+@app.delete("/api/produtos/{produto_id}")
+def excluir_produto(produto_id: str):
+    conn = obter_conexao()
+    try:
+        atual = conn.execute("SELECT id, nome FROM produtos WHERE id = ?", (produto_id,)).fetchone()
+        if not atual:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+
+        conn.execute("DELETE FROM produtos WHERE id = ?", (produto_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {"excluido": True, "produto_id": produto_id, "nome": atual["nome"]}
+
+
 # ---------------------------------------------------------------------------
-# Rotas — Produção Diária
+# Rotas — Produção Diária e Desfazer
 # ---------------------------------------------------------------------------
 
 @app.get("/api/producao/{data_str}")
@@ -653,7 +1052,7 @@ def alternar_produto_do_dia(data_str: str, payload: ToggleSelecaoRequest):
     validar_data_iso(data_str)
     conn = obter_conexao()
     try:
-        prod = conn.execute("SELECT id FROM produtos WHERE id = ?", (payload.produto_id,)).fetchone()
+        prod = conn.execute("SELECT id, nome FROM produtos WHERE id = ?", (payload.produto_id,)).fetchone()
         if not prod:
             raise HTTPException(status_code=404, detail="Produto não encontrado.")
 
@@ -662,6 +1061,7 @@ def alternar_produto_do_dia(data_str: str, payload: ToggleSelecaoRequest):
             (data_str, payload.produto_id),
         ).fetchone()
 
+        undo_id = None
         if registro:
             if registro["total_unidades"] > 0 and not payload.forcar_remocao:
                 raise HTTPException(
@@ -669,6 +1069,7 @@ def alternar_produto_do_dia(data_str: str, payload: ToggleSelecaoRequest):
                     detail="Este produto já possui fornadas lançadas hoje. Zere as fornadas ou confirme a remoção.",
                 )
 
+            snapshot = capturar_snapshot_dia(conn, data_str)
             conn.execute(
                 "DELETE FROM fornadas WHERE data = ? AND produto_id = ?",
                 (data_str, payload.produto_id),
@@ -677,6 +1078,7 @@ def alternar_produto_do_dia(data_str: str, payload: ToggleSelecaoRequest):
                 "DELETE FROM producao_diaria WHERE data = ? AND produto_id = ?",
                 (data_str, payload.produto_id),
             )
+            undo_id = registrar_undo(snapshot, f"Remoção de {prod['nome']}")
             selecionado = False
         else:
             conn.execute(
@@ -694,7 +1096,46 @@ def alternar_produto_do_dia(data_str: str, payload: ToggleSelecaoRequest):
         conn.close()
 
     criar_backup_diario()
-    return {"data": data_str, "produto_id": payload.produto_id, "selecionado": selecionado}
+    return {
+        "data": data_str,
+        "produto_id": payload.produto_id,
+        "selecionado": selecionado,
+        "undo_id": undo_id,
+    }
+
+
+@app.delete("/api/producao/{data_str}/produtos/{produto_id}")
+def remover_produto_do_dia(data_str: str, produto_id: str):
+    """Remove diretamente um produto (e suas fornadas do dia) com suporte a Desfazer em 1 toque."""
+    validar_data_iso(data_str)
+    conn = obter_conexao()
+    try:
+        prod = conn.execute("SELECT nome FROM produtos WHERE id = ?", (produto_id,)).fetchone()
+        snapshot = capturar_snapshot_dia(conn, data_str)
+
+        conn.execute(
+            "DELETE FROM fornadas WHERE data = ? AND produto_id = ?",
+            (data_str, produto_id),
+        )
+        conn.execute(
+            "DELETE FROM producao_diaria WHERE data = ? AND produto_id = ?",
+            (data_str, produto_id),
+        )
+        conn.commit()
+
+        nome_prod = prod["nome"] if prod else produto_id
+        undo_id = registrar_undo(snapshot, f"Remoção de {nome_prod}")
+        producao_atualizada = carregar_producao_dia(conn, data_str)
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {
+        "removido": True,
+        "produto_id": produto_id,
+        "undo_id": undo_id,
+        "producao": producao_atualizada,
+    }
 
 
 @app.post("/api/producao/{data_str}/fornadas", status_code=201)
@@ -714,6 +1155,7 @@ def lancar_fornada(data_str: str, payload: FornadaCreate):
         if not prod:
             raise HTTPException(status_code=404, detail="Produto não encontrado.")
 
+        snapshot = capturar_snapshot_dia(conn, data_str)
         agora = agora_iso()
         cursor = conn.execute(
             """
@@ -747,6 +1189,7 @@ def lancar_fornada(data_str: str, payload: FornadaCreate):
             )
 
         conn.commit()
+        undo_id = registrar_undo(snapshot, f"Lançamento em {prod['nome']}")
         fornada_row = conn.execute(
             "SELECT * FROM fornadas WHERE id = ?",
             (cursor.lastrowid,),
@@ -758,6 +1201,7 @@ def lancar_fornada(data_str: str, payload: FornadaCreate):
     criar_backup_diario()
     return {
         "fornada": serializar_fornada(fornada_row),
+        "undo_id": undo_id,
         "producao": producao_atualizada,
     }
 
@@ -778,6 +1222,7 @@ def editar_fornada(fornada_id: int, payload: FornadaUpdate):
         if not atual:
             raise HTTPException(status_code=404, detail="Fornada não encontrada.")
 
+        snapshot = capturar_snapshot_dia(conn, atual["data"])
         conn.execute(
             """
             UPDATE fornadas
@@ -800,6 +1245,7 @@ def editar_fornada(fornada_id: int, payload: FornadaUpdate):
             )
 
         conn.commit()
+        undo_id = registrar_undo(snapshot, "Edição de fornada")
         atualizada = conn.execute("SELECT * FROM fornadas WHERE id = ?", (fornada_id,)).fetchone()
         producao_atualizada = carregar_producao_dia(conn, atual["data"])
     finally:
@@ -808,6 +1254,7 @@ def editar_fornada(fornada_id: int, payload: FornadaUpdate):
     criar_backup_diario()
     return {
         "fornada": serializar_fornada(atualizada),
+        "undo_id": undo_id,
         "producao": producao_atualizada,
     }
 
@@ -822,15 +1269,19 @@ def excluir_fornada(fornada_id: int):
 
         data_str = atual["data"]
         produto_id = atual["produto_id"]
+        snapshot = capturar_snapshot_dia(conn, data_str)
+
         conn.execute("DELETE FROM fornadas WHERE id = ?", (fornada_id,))
         sincronizar_producao_diaria(conn, data_str, produto_id)
         conn.commit()
+
+        undo_id = registrar_undo(snapshot, "Exclusão de fornada")
         producao_atualizada = carregar_producao_dia(conn, data_str)
     finally:
         conn.close()
 
     criar_backup_diario()
-    return {"excluida_id": fornada_id, "producao": producao_atualizada}
+    return {"excluida_id": fornada_id, "undo_id": undo_id, "producao": producao_atualizada}
 
 
 @app.delete("/api/producao/{data_str}/produtos/{produto_id}/fornadas")
@@ -838,22 +1289,47 @@ def zerar_fornadas_produto(data_str: str, produto_id: str):
     validar_data_iso(data_str)
     conn = obter_conexao()
     try:
+        snapshot = capturar_snapshot_dia(conn, data_str)
         conn.execute(
             "DELETE FROM fornadas WHERE data = ? AND produto_id = ?",
             (data_str, produto_id),
         )
         sincronizar_producao_diaria(conn, data_str, produto_id)
         conn.commit()
+        undo_id = registrar_undo(snapshot, "Zerar produção do item")
         producao_atualizada = carregar_producao_dia(conn, data_str)
     finally:
         conn.close()
 
     criar_backup_diario()
-    return {"zerado": True, "producao": producao_atualizada}
+    return {"zerado": True, "undo_id": undo_id, "producao": producao_atualizada}
+
+
+@app.post("/api/undo/{undo_id}")
+def desfazer_acao(undo_id: str):
+    registro = UNDO_STORE.pop(undo_id, None)
+    if not registro:
+        raise HTTPException(status_code=404, detail="Ação já desfeita ou expirada.")
+
+    conn = obter_conexao()
+    try:
+        data_str = restaurar_snapshot_dia(conn, registro["snapshot"])
+        conn.commit()
+        producao_restaurada = carregar_producao_dia(conn, data_str)
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {
+        "desfeito": True,
+        "descricao": registro["descricao"],
+        "data": data_str,
+        "producao": producao_restaurada,
+    }
 
 
 # ---------------------------------------------------------------------------
-# Rotas — Resumo e Backups
+# Rotas — Resumo, Estatísticas e Backups
 # ---------------------------------------------------------------------------
 
 @app.get("/api/resumo/{data_str}")
@@ -876,6 +1352,23 @@ def obter_resumo_dia(data_str: str):
     }
 
 
+@app.get("/api/estatisticas")
+def obter_estatisticas(
+    mes: Optional[str] = Query(default=None),
+    data_ref: Optional[str] = Query(default=None),
+):
+    data_base = data_ref or hoje_iso()
+    validar_data_iso(data_base)
+    mes_base = mes or data_base[:7]
+    validar_mes_iso(mes_base)
+
+    conn = obter_conexao()
+    try:
+        return calcular_estatisticas(conn, mes_base, data_base)
+    finally:
+        conn.close()
+
+
 @app.get("/api/backups")
 def listar_backups():
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
@@ -889,6 +1382,242 @@ def listar_backups():
             }
             for arq in arquivos
         ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Rotas — Camada de IA (Gemini API)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/ia/status")
+def obter_status_ia():
+    return modulo_ia.status_ia()
+
+
+@app.post("/api/ia/chat")
+def chat_ia(payload: ChatIARequest):
+    validar_data_iso(payload.data)
+    conn = obter_conexao()
+    try:
+        catalogo = [
+            serializar_produto(r)
+            for r in conn.execute("SELECT * FROM produtos ORDER BY ordem ASC, nome ASC").fetchall()
+        ]
+        producao_atual = carregar_producao_dia(conn, payload.data)
+    finally:
+        conn.close()
+
+    try:
+        resultado = modulo_ia.conversar_com_ia(
+            mensagem=payload.mensagem,
+            data_str=payload.data,
+            catalogo=catalogo,
+            producao_dia=producao_atual,
+            historico=payload.historico,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Não foi possível conectar ao Gemini: {exc}",
+        ) from exc
+
+    acoes_brutas = resultado.get("acoes") or []
+    acoes_executadas: list[str] = []
+    undo_id = None
+
+    if acoes_brutas:
+        conn = obter_conexao()
+        try:
+            snapshot = capturar_snapshot_dia(conn, payload.data)
+            agora = agora_iso()
+            mapa_produtos = {
+                r["id"]: r
+                for r in conn.execute("SELECT * FROM produtos").fetchall()
+            }
+
+            for acao in acoes_brutas:
+                if not isinstance(acao, dict):
+                    continue
+                tipo = acao.get("tipo")
+                pid = acao.get("produto_id")
+                if pid not in mapa_produtos:
+                    continue
+                prod = mapa_produtos[pid]
+
+                if tipo == "selecionar_produto":
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO producao_diaria
+                            (data, produto_id, qtd_telas, un_por_tela, qtd_soltos, total_unidades, updated_at)
+                        VALUES (?, ?, 0, NULL, 0, 0, ?)
+                        """,
+                        (payload.data, pid, agora),
+                    )
+                    acoes_executadas.append(f"Selecionado: {prod['nome']}")
+
+                elif tipo == "remover_produto_dia":
+                    conn.execute(
+                        "DELETE FROM fornadas WHERE data = ? AND produto_id = ?",
+                        (payload.data, pid),
+                    )
+                    conn.execute(
+                        "DELETE FROM producao_diaria WHERE data = ? AND produto_id = ?",
+                        (payload.data, pid),
+                    )
+                    acoes_executadas.append(f"Removido do dia: {prod['nome']}")
+
+                elif tipo == "zerar_produto_dia":
+                    conn.execute(
+                        "DELETE FROM fornadas WHERE data = ? AND produto_id = ?",
+                        (payload.data, pid),
+                    )
+                    sincronizar_producao_diaria(conn, payload.data, pid)
+                    acoes_executadas.append(f"Zerado no dia: {prod['nome']}")
+
+                elif tipo == "lancar_fornada":
+                    modo = acao.get("modo") if acao.get("modo") in ("tela", "unidade") else "unidade"
+                    qtd_telas = int(acao.get("qtd_telas") or 0)
+                    un_tela = acao.get("unidades_por_tela")
+                    if un_tela is not None:
+                        un_tela = int(un_tela)
+                    elif modo == "tela":
+                        un_tela = prod["unidades_por_tela"]
+                    soltos = int(acao.get("soltos") or 0)
+                    total_un = int(acao.get("total_unidades") or 0)
+
+                    if modo == "tela":
+                        if qtd_telas > 0 and (not un_tela or un_tela <= 0):
+                            continue
+                        total_calc = qtd_telas * (un_tela or 0) + soltos
+                        if total_calc <= 0:
+                            continue
+                        conn.execute(
+                            """
+                            INSERT INTO fornadas
+                                (data, produto_id, modo, qtd_telas, unidades_por_tela, soltos, total_unidades, origem, criado_em)
+                            VALUES (?, ?, 'tela', ?, ?, ?, ?, 'balcao', ?)
+                            """,
+                            (payload.data, pid, qtd_telas, un_tela, soltos, total_calc, agora),
+                        )
+                        if acao.get("salvar_padrao") and un_tela:
+                            conn.execute(
+                                "UPDATE produtos SET unidades_por_tela = ?, modo_padrao = 'tela', atualizado_em = ? WHERE id = ?",
+                                (un_tela, agora, pid),
+                            )
+                        sincronizar_producao_diaria(conn, payload.data, pid)
+                        acoes_executadas.append(f"+{total_calc} un em {prod['nome']} ({qtd_telas} telas)")
+                    else:
+                        if total_un <= 0:
+                            continue
+                        conn.execute(
+                            """
+                            INSERT INTO fornadas
+                                (data, produto_id, modo, qtd_telas, unidades_por_tela, soltos, total_unidades, origem, criado_em)
+                            VALUES (?, ?, 'unidade', 0, NULL, 0, ?, 'balcao', ?)
+                            """,
+                            (payload.data, pid, total_un, agora),
+                        )
+                        sincronizar_producao_diaria(conn, payload.data, pid)
+                        acoes_executadas.append(f"+{total_un} un em {prod['nome']}")
+
+            if acoes_executadas:
+                conn.commit()
+                undo_id = registrar_undo(snapshot, "Comando da IA")
+                producao_atual = carregar_producao_dia(conn, payload.data)
+        finally:
+            conn.close()
+
+        if acoes_executadas:
+            criar_backup_diario()
+
+    return {
+        "resposta": resultado["resposta"],
+        "acoes_executadas": acoes_executadas,
+        "undo_id": undo_id,
+        "producao": producao_atual,
+    }
+
+
+@app.post("/api/ia/ler-foto")
+async def ler_foto_ia(
+    file: UploadFile = File(...),
+    data: str = Form(default_factory=hoje_iso),
+):
+    validar_data_iso(data)
+    conteudo = await file.read()
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="Envie uma imagem válida.")
+
+    conn = obter_conexao()
+    try:
+        catalogo = [
+            serializar_produto(r)
+            for r in conn.execute("SELECT * FROM produtos ORDER BY ordem ASC, nome ASC").fetchall()
+        ]
+    finally:
+        conn.close()
+
+    try:
+        leitura = modulo_ia.ler_foto_producao(conteudo, catalogo)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Não foi possível ler a foto com o Gemini: {exc}",
+        ) from exc
+
+    return {"data": data, **leitura}
+
+
+@app.post("/api/ia/aplicar-foto")
+def aplicar_itens_foto(payload: AplicarFotoRequest):
+    validar_data_iso(payload.data)
+    if not payload.itens:
+        raise HTTPException(status_code=400, detail="Selecione ao menos 1 item para aplicar.")
+
+    conn = obter_conexao()
+    try:
+        snapshot = capturar_snapshot_dia(conn, payload.data)
+        agora = agora_iso()
+        aplicados = 0
+
+        for item in payload.itens:
+            prod = conn.execute("SELECT * FROM produtos WHERE id = ?", (item.produto_id,)).fetchone()
+            if not prod:
+                continue
+
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO producao_diaria
+                    (data, produto_id, qtd_telas, un_por_tela, qtd_soltos, total_unidades, updated_at)
+                VALUES (?, ?, 0, NULL, 0, 0, ?)
+                """,
+                (payload.data, item.produto_id, agora),
+            )
+
+            if item.quantidade and item.quantidade > 0:
+                conn.execute(
+                    """
+                    INSERT INTO fornadas
+                        (data, produto_id, modo, qtd_telas, unidades_por_tela, soltos, total_unidades, origem, criado_em)
+                    VALUES (?, ?, 'unidade', 0, NULL, 0, ?, 'balcao', ?)
+                    """,
+                    (payload.data, item.produto_id, item.quantidade, agora),
+                )
+                sincronizar_producao_diaria(conn, payload.data, item.produto_id)
+
+            aplicados += 1
+
+        conn.commit()
+        undo_id = registrar_undo(snapshot, f"Aplicar foto ({aplicados} itens)")
+        producao_atual = carregar_producao_dia(conn, payload.data)
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {
+        "aplicados": aplicados,
+        "undo_id": undo_id,
+        "producao": producao_atual,
     }
 
 

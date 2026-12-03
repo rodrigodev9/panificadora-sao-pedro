@@ -20,8 +20,8 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 
 ## 2. Arquitetura e Uso
 
-- **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria.
-- **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:8000`) em `src/app.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
+- **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com barra inferior fixa de **4 abas** (**Produção**, **Catálogo**, **Resumo** e **IA**).
+- **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:8000`) em `src/app.py` + módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
 - **Banco de Dados:** **SQLite local** em `dados/padaria.db` (modo WAL, chaves estrangeiras ativas), inicializado automaticamente com os **59 produtos** de `dados/catalogo_base.json`.
 - **Backups Rotativos:** Cópias diárias automáticas e seguras (via API `sqlite3.Connection.backup`) em `backups/padaria_AAAA-MM-DD.db`, com retenção rotativa dos últimos **30 dias**.
 - **Segredos e Credenciais:** Chave `GEMINI_API_KEY` armazenada exclusivamente no arquivo `.env` local (bloqueado pelo `.gitignore`), nunca versionada no repositório.
@@ -37,58 +37,66 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 
 ## 3. Escopo Funcional por Módulo
 
-### Módulo 1 — Produção Diária (Sem Kg) *(Implementado na Etapa 1)*
+### Módulo 1 — Produção Diária (Sem Kg) *(Implementado)*
 - **Contagem exclusivamente em unidades e telas (zero uso de kg, ignorando insumos como trigo).**
-- **Seleção rápida dos produtos do dia:** toque manual direto no catálogo (**59 itens** mapeados da folha impressa) ou usando a câmera com IA (Etapa 4) como atalho para marcar automaticamente os itens riscados na folha.
-- **Lançamento ao clicar em um produto do dia:**
-  - **Por Telas:** `qtd_telas × unidades_por_tela` (puxando o padrão salvo no cadastro ou definindo na hora, com opção de **salvar como novo padrão** + campo opcional para **`+ soltos`** e preview em tempo real).
-  - **Unidade Direta:** lançamento rápido direto em unidades com botões de incremento.
-- **Soma automática de fornadas:** novas fornadas lançadas no mesmo dia somam automaticamente ao total já registrado do item, mantendo opção de **editar**, **excluir** ou **zerar** em caso de erro.
-- **Catálogo e Resumo:** busca, filtro por categoria, edição rápida de `modo_padrao`, `unidades_por_tela` fixas, cadastro de novos produtos e aba **Resumo** consolidada (unidades e telas por produto) com botão **"Copiar Resumo"**.
+- **Seleção rápida dos produtos do dia:** toque manual direto no catálogo (**59 itens** mapeados da folha impressa) ou botão **📷 Foto** com leitura via IA para marcar automaticamente os itens riscados/anotados na folha.
+- **Lançamento simplificado e rápido:**
+  - Atalho direto **`+1 tela`** no card do produto quando `unidades_por_tela` já estiver salvo;
+  - Modal rápido com auto-seleção numérica, alternador **Por Telas** (`qtd_telas × unidades_por_tela` com chips de atalho `12, 15, 20, 24, 30, 36`, checkbox *"Salvar como padrão deste produto"* e campo `+ Soltos` com preview em tempo real) vs. **Unidade Direta** (`+1, +5, +10, +20, +50`).
+- **Exclusão fácil com Desfazer:**
+  - Botão **`🗑`** direto em cada card do dia (remove em 1 toque com toast **`Desfazer`** instantâneo);
+  - Opções de editar/excluir fornada individual, **Zerar hoje** e **Remover da lista de hoje** dentro do modal;
+  - Exclusão de produto disponível também no modal do **Catálogo**.
+- **Soma automática de fornadas:** novas fornadas lançadas no mesmo dia somam automaticamente ao total já registrado do item.
 
-### Módulo 2 — Encomendas (Cruzando Avulsas + Empresas) *(Etapa 2)*
-- **Talão Avulso:** cadastro manual ou por foto do talão padrão da padaria com:
-  - `Nome`, `Endereço`, `Telefone`, `Data`, `Horário`, `Produtos / Quantidades`, `Valor total`, `Valor de entrada` e `Status de pagamento` (`Pago`, `Entrada paga` ou `Pagar na retirada`).
-- **Cronograma Recorrente de Empresa (ex.: Tindolelé):**
-  - Cadastro único do cliente fixo com **produto padrão** e **horário padrão**;
-  - Preenchimento apenas da **grade dos dias do mês** (quantidade inteira ou `NÃO`) via foto do bilhete ou toque direto.
+### Módulo 2 — Encomendas (Cruzando Avulsas + Empresas) *(Etapa 2 — Pendente)*
+- **Talão Avulso:** cadastro manual ou por foto do talão padrão da padaria com `Nome`, `Endereço`, `Telefone`, `Data`, `Horário`, `Produtos / Quantidades`, `Valor total`, `Valor de entrada` e `Status de pagamento` (`Pago`, `Entrada paga` ou `Pagar na retirada`).
+- **Cronograma Recorrente de Empresa (ex.: Tindolelé):** cadastro único do cliente fixo com produto e horário padrão + grade dos dias do mês (quantidade inteira ou `NÃO`) via foto do bilhete ou toque direto.
 - **Visão unificada do dia:** cruzamento automático das encomendas avulsas e da cota diária das empresas recorrentes diretamente na tela inicial do dia.
 
-### Módulo 3 — Estatísticas e Raio-X de Saída *(Etapa 3)*
-- **Mapa de calor da produção:** calendário mensal de intensidade produtiva;
-- **Volume acumulado por dia da semana** (Segunda a Domingo);
-- **Ranking de saída por produto** e **tendência** (*subindo*, *estável* ou *caindo*);
-- **Frequência no mês** (quantos dias cada produto foi produzido);
-- **Divisão Balcão vs. Encomenda**;
-- **Média histórica para o dia da semana atual** (apoio ao planejamento da produção do dia).
+### Módulo 3 — Estatísticas e Raio-X de Saída *(Implementado na aba Resumo)*
+Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
+- **Resumo do Dia:** consolidado por produto (unidades e telas) + prévia + botão **"Copiar Resumo"**.
+- **Mapa de calor da produção:** calendário mensal de intensidade produtiva (tocar em qualquer dia abre aquele dia);
+- **Volume acumulado por dia da semana** (gráfico Segunda a Domingo);
+- **Média histórica para o dia da semana atual** (total médio + principais produtos esperados);
+- **Ranking de saída por produto, frequência no mês e tendência** (*Subindo*, *Estável* ou *Caindo*);
+- **Divisão Balcão vs. Encomenda** no mês.
 
-### Camada de IA — Gemini API *(Etapa 4)*
-- **Stack prevista:** SDK oficial `google-genai`, `python-dotenv` (carregando `GEMINI_API_KEY` do `.env`) e `Pillow` (`PIL.Image`), utilizando o modelo **`gemini-2.5-flash`**.
-- **Leitura de fotos:** folha de produção (`LISTA DE PROD-PADARIA`), talão avulso e grade mensal recorrente, extraindo itens/quantidades em JSON estruturado com revisão e **correção em 1 toque**.
-- **Execução de comandos no sistema:** comandos por texto/voz (ex.: lançar fornada, marcar encomenda como paga) sempre acompanhados de botão **Desfazer**.
-- **Cálculos rápidos sob demanda:** contas pontuais fora do cadastro fixo (ex.: converter unidades em peso total a partir do peso unitário informado na pergunta, como *"Quanto pesa 1.000 pães de 80g no total?"*, sem nunca misturar kg no registro de produção).
+### Camada de IA — Gemini API *(Implementado na aba IA)*
+- **Stack:** SDK oficial `google-genai`, `python-dotenv` (`GEMINI_API_KEY` no `.env`) e `Pillow` (`PIL.Image` com correção EXIF), utilizando **`gemini-3.5-flash-lite`** (com fallback automático para `gemini-3.5-flash` / `gemini-2.5-flash-lite`, configurável via `GEMINI_MODEL` no `.env`).
+- **Chat conversacional na aba IA:** status de conexão em tempo real, atalhos rápidos, perguntas sobre a produção do dia e **cálculos rápidos sob demanda** (ex.: converter unidades em peso total a partir do peso unitário informado, sem registrar kg no banco).
+- **Comandos operacionais com Desfazer:** lançar/somar fornadas, selecionar, remover ou zerar itens de hoje por linguagem natural, sempre com botão **`Desfazer`** na resposta e no toast.
+- **Leitura de fotos (`📷 Foto`):** lê fotos da folha `LISTA DE PROD-PADARIA`, mapeia para os 59 produtos do catálogo e abre checklist de revisão/correção em 1 toque antes de aplicar no dia.
 
 ---
 
-## 4. Estrutura Técnica Atual (Etapa 1)
+## 4. Estrutura Técnica Atual
 
 ### Tabelas SQLite (`dados/padaria.db`)
-- **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em` — populada automaticamente com os 59 itens de `dados/catalogo_base.json`.
-- **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`** para consolidar e somar automaticamente as fornadas do mesmo dia.
-- **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico detalhado de cada fornada sincronizado automaticamente com `producao_diaria`.
+- **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
+- **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`**.
+- **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico sincronizado com `producao_diaria`.
 
 ### Endpoints REST (`src/app.py`)
-- `GET /` — Interface Web App / PWA (`src/static/index.html`)
-- `GET /manifest.json` — Manifesto PWA
-- `GET /api/health` — Status do servidor
-- `GET /api/produtos` | `POST /api/produtos` | `PUT /api/produtos/{produto_id}` — Gestão do catálogo
-- `GET /api/producao/{data}` — Produtos selecionados, totais e histórico de fornadas do dia
-- `POST /api/producao/{data}/selecao/toggle` — Marcar/desmarcar produto do dia em 1 toque
-- `POST /api/producao/{data}/fornadas` — Lançar e somar nova fornada (com opção de salvar padrão de tela)
-- `PUT /api/fornadas/{fornada_id}` | `DELETE /api/fornadas/{fornada_id}` — Editar ou remover fornada específica
-- `DELETE /api/producao/{data}/produtos/{produto_id}/fornadas` — Zerar fornadas de um produto no dia
-- `GET /api/resumo/{data}` — Consolidado diário e texto pronto para cópia
-- `GET /api/backups` — Lista de backups diários em `backups/`
+- `GET /` | `GET /manifest.json` | `GET /api/health`
+- **Catálogo:** `GET /api/produtos` | `POST /api/produtos` | `PUT /api/produtos/{produto_id}` | `DELETE /api/produtos/{produto_id}`
+- **Produção e Desfazer:**
+  - `GET /api/producao/{data}`
+  - `POST /api/producao/{data}/selecao/toggle`
+  - `DELETE /api/producao/{data}/produtos/{produto_id}` (remoção direta com `undo_id`)
+  - `POST /api/producao/{data}/fornadas` | `PUT /api/fornadas/{fornada_id}` | `DELETE /api/fornadas/{fornada_id}`
+  - `DELETE /api/producao/{data}/produtos/{produto_id}/fornadas` (zerar item)
+  - `POST /api/undo/{undo_id}` (desfazer universal em 1 toque)
+- **Resumo, Estatísticas e Backups:**
+  - `GET /api/resumo/{data}`
+  - `GET /api/estatisticas?mes=AAAA-MM&data_ref=AAAA-MM-DD`
+  - `GET /api/backups`
+- **IA (Gemini):**
+  - `GET /api/ia/status`
+  - `POST /api/ia/chat`
+  - `POST /api/ia/ler-foto`
+  - `POST /api/ia/aplicar-foto`
 
 ---
 
@@ -98,18 +106,17 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
   - [x] Backend Python 3 (`src/app.py`) com FastAPI/Uvicorn rodando em `0.0.0.0:8000`
   - [x] SQLite local (`dados/padaria.db`) com importação automática dos 59 produtos de `dados/catalogo_base.json`
   - [x] Backups diários rotativos automáticos em `backups/` (retenção de 30 dias)
-  - [x] Interface mobile-first (`src/static/index.html`, `styles.css`, `app.js`, `manifest.json`) com 3 abas fixas: **Produção**, **Catálogo** e **Resumo**
+  - [x] Interface mobile-first com lançamento rápido (`+1 tela`, atalhos de un/tela), exclusão fácil com Desfazer, Catálogo e Resumo copiável
 - [ ] **Etapa 2 — Encomendas (Talão Avulso + Cronograma Recorrente de Empresas):**
   - [ ] Cadastro e gestão de Talões Avulsos (`Pago`, `Entrada paga`, `Pagar na retirada`)
   - [ ] Cadastro único e grade mensal de Cronogramas Recorrentes (ex.: Tindolelé)
   - [ ] Visão unificada cruzando avulsas + empresas na tela inicial do dia
-- [ ] **Etapa 3 — Estatísticas e Mapa de Calor:**
-  - [ ] Mapa de calor mensal, volume por dia da semana, ranking e tendência (*subindo*, *estável*, *caindo*), frequência mensal, Balcão vs. Encomenda e média histórica do dia da semana
-- [ ] **Etapa 4 — Integração Gemini API (leitura de fotos, comandos e cálculos sob demanda):**
-  - [ ] Configuração do cliente `google-genai` (`gemini-2.5-flash`) lendo `GEMINI_API_KEY` do `.env`
-  - [ ] Leitura de fotos (folha de produção, talão avulso e grade mensal) com correção em 1 toque
-  - [ ] Execução de comandos por texto/voz com botão Desfazer
-  - [ ] Cálculos rápidos sob demanda
+- [x] **Etapa 3 — Estatísticas e Mapa de Calor:**
+  - [x] Mapa de calor mensal clicável, volume por dia da semana, média histórica do dia da semana atual, ranking + frequência mensal + tendência (*Subindo*, *Estável*, *Caindo*) e divisão Balcão vs. Encomenda
+- [x] **Etapa 4 — Integração Gemini API (leitura de fotos, comandos e cálculos sob demanda):**
+  - [x] Cliente `google-genai` (`gemini-3.5-flash-lite` + fallback) lendo `GEMINI_API_KEY` do `.env`
+  - [x] Aba **IA** para conversa, cálculos rápidos e comandos no sistema com botão **Desfazer**
+  - [x] Leitura de foto da folha de produção (`📷 Foto`) com revisão e correção em 1 toque *(leitura de talões e grades de empresas será estendida junto à Etapa 2)*
 
 ---
 
@@ -125,9 +132,8 @@ Projeto Padaria/
 ├── .gitignore                       # Bloqueia referencias/, .env, padaria.db, backups/, .venv/ e temporários
 ├── .venv/                           # Ambiente virtual Python (ignorado no Git)
 ├── DOCUMENTACAO.md                  # Documento vivo do projeto
-├── requirements.txt                 # Dependências Python (fastapi, uvicorn, python-multipart)
+├── requirements.txt                 # Dependências Python (fastapi, uvicorn, python-multipart, google-genai, python-dotenv, pillow)
 ├── backups/                         # Backups diários rotativos do SQLite (ignorado no Git)
-│   └── padaria_2026-12-03.db
 ├── dados/
 │   ├── catalogo_base.json           # Catálogo base com os 59 produtos
 │   └── padaria.db                   # Banco SQLite local (ignorado no Git)
@@ -135,11 +141,12 @@ Projeto Padaria/
 │   ├── formularios/                 # Fotos reais dos formulários (ignorado no Git)
 │   └── identidade/                  # Referências de identidade visual (ignorado no Git)
 └── src/
-    ├── app.py                       # Backend FastAPI + SQLite + backups automáticos (0.0.0.0:8000)
+    ├── app.py                       # Backend FastAPI + SQLite + Estatísticas + Desfazer + rotas IA
+    ├── ia.py                        # Integração Gemini API (chat, comandos JSON e leitura de fotos)
     └── static/
-        ├── index.html               # Estrutura mobile-first com 3 abas e modais rápidos
+        ├── index.html               # Interface mobile-first com 4 abas (Produção, Catálogo, Resumo/Estatísticas, IA)
         ├── styles.css               # Estilos com a paleta oficial Panificadora São Pedro
-        ├── app.js                   # Lógica de Produção, Catálogo, Resumo e cópia de texto
+        ├── app.js                   # Lógica de Produção rápida, Exclusão/Desfazer, Estatísticas e Chat/Foto IA
         └── manifest.json            # Manifesto PWA
 ```
 
@@ -147,21 +154,16 @@ Projeto Padaria/
 
 ## 7. Histórico de Alterações (Changelog)
 
+### 2026-12-03 — Lançamento Simplificado, Exclusão Fácil com Desfazer, Estatísticas (Etapa 3) e IA Gemini (Etapa 4)
+- **Usabilidade de Produção e Exclusão Fácil:**
+  - Adicionados atalhos de `Unidades por Tela` (`12..36`), auto-seleção ao focar inputs numéricos e botão `+1 tela` direto no card quando há padrão salvo.
+  - Adicionado botão `🗑` direto em cada card do dia, botão "Remover da lista de hoje" no modal, exclusão de produto no Catálogo e sistema universal de **Desfazer** (`POST /api/undo/{undo_id}`) integrado ao toast.
+- **Estatísticas na aba Resumo (`GET /api/estatisticas`):**
+  - Implementado alternador **Resumo do Dia | Estatísticas** com mapa de calor mensal clicável, volume por dia da semana, média histórica do dia da semana atual, divisão Balcão vs. Encomenda e ranking de produtos com frequência mensal e tendência.
+- **Conexão e Chat com IA Gemini (`src/ia.py` + Aba IA):**
+  - Instalados `google-genai`, `python-dotenv` e `pillow` no `.venv`.
+  - Atualizado modelo padrão para `gemini-3.5-flash-lite` (com fallback automático) após validação ao vivo com a chave `.env`.
+  - Implementados chat para cálculos rápidos, execução de comandos no sistema com botão **Desfazer** e leitura de foto da folha de produção com revisão em 1 toque.
+
 ### 2026-12-03 — Versionamento Git + Etapa 1 Consolidada (`producao_diaria`)
-- Repositório Git inicializado na branch `main` com `.gitignore` auditado e primeiro commit base (`chore: estrutura inicial, catalogo base e documentacao viva`).
-- Adicionado `python-multipart` em `requirements.txt` e instalado no `.venv`.
-- Banco SQLite (`dados/padaria.db`) alinhado com a tabela `producao_diaria` (`id`, `data`, `produto_id`, `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at`) e índice único `(data, produto_id)`, sincronizada automaticamente com o histórico de `fornadas`.
-- Validados ponta a ponta todos os fluxos da Etapa 1 (API REST, banco SQLite, backups diários rotativos em `backups/` e interface mobile-first com 3 abas).
-- Commit da Etapa 1: `feat(etapa-1): motor de producao diaria, banco sqlite e interface mobile-first`.
-
-### 2026-12-03 — Consolidação Final do Escopo + Configuração do `.env` (Gemini API)
-- Consolidado em `DOCUMENTACAO.md` o escopo completo de todos os módulos:
-  - Status de pagamento do Talão Avulso (*Pago*, *Entrada paga*, *Pagar na retirada*);
-  - Indicadores de tendência (*subindo*, *estável*, *caindo*) e Raio-X de Saída;
-  - Especificação técnica da Camada de IA com `google-genai` (`gemini-2.5-flash`), `python-dotenv` e `Pillow`.
-- Criados `.env` (protegido no `.gitignore`, contendo `GEMINI_API_KEY`) e `.env.example`.
-- Confirmada limpeza total de rascunhos visuais e manutenção ativa de `.agent/rules/documentacao.md`.
-
-### 2026-12-03 — Reset Funcional e Conclusão da Etapa 1
-- Limpeza completa do workspace preservando `referencias/` e `dados/catalogo_base.json`; atualização de `.gitignore`, `.agent/rules/documentacao.md` e reescrita limpa de `DOCUMENTACAO.md`.
-- Implementação completa da **Etapa 1** (`src/app.py`, `dados/padaria.db`, `backups/` e interface mobile-first em `src/static/`).
+- Repositório Git inicializado na branch `main` com `.gitignore` auditado e commits da estrutura inicial e da Etapa 1.

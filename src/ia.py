@@ -1,0 +1,285 @@
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Optional
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+MODELO_GEMINI_PADRAO = "gemini-3.5-flash-lite"
+MODELOS_FALLBACK = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-2.5-flash-lite",
+]
+
+
+def _modelo_ativo() -> str:
+    load_dotenv(BASE_DIR / ".env", override=True)
+    return (os.getenv("GEMINI_MODEL") or MODELO_GEMINI_PADRAO).strip()
+
+
+def _gerar_com_fallback(client, contents, config):
+    preferido = _modelo_ativo()
+    candidatos = [preferido] + [m for m in MODELOS_FALLBACK if m != preferido]
+    ultimo_erro = None
+    for modelo in candidatos:
+        try:
+            resp = client.models.generate_content(
+                model=modelo,
+                contents=contents,
+                config=config,
+            )
+            return resp, modelo
+        except Exception as exc:
+            ultimo_erro = exc
+            msg = str(exc)
+            if "404" in msg or "NOT_FOUND" in msg:
+                continue
+            raise
+    raise ultimo_erro  # type: ignore[misc]
+
+
+def _carregar_chave_api() -> Optional[str]:
+    load_dotenv(BASE_DIR / ".env", override=True)
+    chave = (os.getenv("GEMINI_API_KEY") or "").strip()
+    return chave or None
+
+
+def _criar_cliente():
+    chave = _carregar_chave_api()
+    if not chave:
+        raise RuntimeError(
+            "Chave GEMINI_API_KEY não encontrada no arquivo .env."
+        )
+    from google import genai
+
+    return genai.Client(api_key=chave)
+
+
+def status_ia() -> dict[str, Any]:
+    chave = _carregar_chave_api()
+    sdk_ok = False
+    try:
+        from google import genai  # noqa: F401
+
+        sdk_ok = True
+    except ImportError:
+        sdk_ok = False
+
+    return {
+        "conectado": bool(chave and sdk_ok),
+        "chave_configurada": bool(chave),
+        "sdk_instalado": sdk_ok,
+        "modelo": _modelo_ativo(),
+    }
+
+
+def _extrair_json(texto: str) -> dict[str, Any]:
+    limpo = (texto or "").strip()
+    if limpo.startswith("```"):
+        limpo = re.sub(r"^```(?:json)?\s*", "", limpo)
+        limpo = re.sub(r"\s*```$", "", limpo)
+    try:
+        return json.loads(limpo)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", limpo, re.DOTALL)
+        if match:
+            return json.loads(match.group(0))
+        raise
+
+
+def conversar_com_ia(
+    mensagem: str,
+    data_str: str,
+    catalogo: list[dict[str, Any]],
+    producao_dia: dict[str, Any],
+    historico: Optional[list[dict[str, str]]] = None,
+) -> dict[str, Any]:
+    """Processa perguntas, cálculos rápidos e comandos operacionais via Gemini."""
+    client = _criar_cliente()
+    from google.genai import types
+
+    catalogo_resumido = [
+        {
+            "id": p["id"],
+            "nome": p["nome"],
+            "categoria": p["categoria"],
+            "modo_padrao": p["modo_padrao"],
+            "unidades_por_tela": p["unidades_por_tela"],
+        }
+        for p in catalogo
+        if p.get("ativo", True)
+    ]
+
+    producao_resumida = [
+        {
+            "produto_id": i["produto"]["id"],
+            "nome": i["produto"]["nome"],
+            "total_unidades": i["total_unidades"],
+            "total_telas": i["total_telas"],
+            "total_soltos": i["total_soltos"],
+        }
+        for i in producao_dia.get("itens", [])
+    ]
+
+    historico_texto = ""
+    if historico:
+        ultimas = historico[-6:]
+        linhas = [
+            f"- {'Usuário' if m.get('role') == 'user' else 'IA'}: {m.get('text', '')}"
+            for m in ultimas
+        ]
+        historico_texto = "\nHistórico recente da conversa:\n" + "\n".join(linhas)
+
+    prompt = f"""Você é a assistente operacional da Panificadora São Pedro.
+Responda sempre em português brasileiro, de forma direta, prática e amigável para uso rápido no turno da padaria.
+
+REGRAS OBRIGATÓRIAS:
+1. O controle de produção da padaria usa EXCLUSIVAMENTE unidades e telas (zero uso de kg nos lançamentos).
+2. Você PODE fazer cálculos rápidos de peso sob demanda quando o usuário perguntar (ex.: "Quanto pesa 1.000 pães de 80g?"), apenas na resposta textual, sem gravar kg no banco.
+3. Só inclua itens em "acoes" quando o usuário pedir EXPLICITAMENTE para lançar, somar, selecionar, remover ou zerar algo na produção do dia ({data_str}).
+4. Use SEMPRE o "id" exato do catálogo abaixo ao gerar ações.
+5. Se o usuário pedir para lançar telas de um produto sem `unidades_por_tela` cadastrado e não informar quantas unidades cabem por tela, NÃO invente: peça gentilmente o número de unidades por tela com `acoes: []`.
+6. Se o usuário informar "X telas de Y" (ex.: "3 telas de 24"), use `modo: "tela"`, `qtd_telas: X`, `unidades_por_tela: Y`, `salvar_padrao: true`. Se o produto já tiver `unidades_por_tela` cadastrado e o usuário disser "3 telas de pão doce", use o `unidades_por_tela` cadastrado.
+
+Data selecionada no sistema: {data_str}
+Produção atual do dia: {json.dumps(producao_resumida, ensure_ascii=False)}
+Catálogo ativo (59+ itens): {json.dumps(catalogo_resumido, ensure_ascii=False)}
+{historico_texto}
+
+Mensagem do usuário: "{mensagem}"
+
+Retorne APENAS um JSON válido neste formato exato:
+{{
+  "resposta": "Sua resposta clara e objetiva para o usuário",
+  "acoes": [
+    {{
+      "tipo": "lancar_fornada" | "selecionar_produto" | "remover_produto_dia" | "zerar_produto_dia",
+      "produto_id": "id-exato-do-catalogo",
+      "modo": "tela" | "unidade",
+      "qtd_telas": 0,
+      "unidades_por_tela": null,
+      "soltos": 0,
+      "total_unidades": 0,
+      "salvar_padrao": false
+    }}
+  ]
+}}
+Se for apenas conversa, dúvida ou cálculo, retorne `"acoes": []`."""
+
+    resp, modelo_usado = _gerar_com_fallback(
+        client,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.2,
+        ),
+    )
+
+    dados = _extrair_json(resp.text or "{}")
+    return {
+        "resposta": str(dados.get("resposta") or "Pronto!").strip(),
+        "acoes": dados.get("acoes") if isinstance(dados.get("acoes"), list) else [],
+        "modelo": modelo_usado,
+    }
+
+
+def ler_foto_producao(
+    imagem_bytes: bytes,
+    catalogo: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Lê foto da folha impressa de produção e mapeia os itens marcados para o catálogo."""
+    client = _criar_cliente()
+    from google.genai import types
+    from PIL import Image, ImageOps
+
+    imagem = Image.open(io.BytesIO(imagem_bytes))
+    imagem = ImageOps.exif_transpose(imagem)
+
+    catalogo_resumido = [
+        {
+            "id": p["id"],
+            "nome": p["nome"],
+            "categoria": p["categoria"],
+            "modo_padrao": p["modo_padrao"],
+            "unidades_por_tela": p["unidades_por_tela"],
+        }
+        for p in catalogo
+        if p.get("ativo", True)
+    ]
+
+    prompt = f"""Analise esta foto da folha de produção da Panificadora São Pedro ("LISTA DE PROD-PADARIA" ou anotação manual de produção).
+Identifique TODOS os produtos que estejam marcados com "X", riscados, circulados ou com alguma quantidade numérica anotada ao lado.
+
+REGRAS:
+1. Ignore "TRIGO (QUILO)" ou qualquer insumo em quilo.
+2. Unifique "BISCOITO VOV" / "BISCOITO VOVÓ" em `biscoito-vovo`.
+3. Mapeie cada produto identificado para o `produto_id` EXATO da lista do catálogo abaixo.
+4. Se houver um número anotado ao lado (ex.: 12, 60, 36, 10, 4), coloque em `quantidade` (inteiro). Se tiver apenas um "X" ou marcação sem número, coloque `quantidade: null`.
+
+Catálogo oficial:
+{json.dumps(catalogo_resumido, ensure_ascii=False)}
+
+Retorne APENAS um JSON válido neste formato exato:
+{{
+  "resumo": "Breve frase resumindo o que foi lido na foto",
+  "itens": [
+    {{
+      "produto_id": "id-exato-do-catalogo",
+      "quantidade": 12,
+      "observacao": "anotação curta opcional (ex.: marcado com X)"
+    }}
+  ]
+}}"""
+
+    resp, modelo_usado = _gerar_com_fallback(
+        client,
+        contents=[imagem, prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.1,
+        ),
+    )
+
+    dados = _extrair_json(resp.text or "{}")
+    itens_brutos = dados.get("itens") if isinstance(dados.get("itens"), list) else []
+
+    mapa_cat = {p["id"]: p for p in catalogo}
+    itens_limpos = []
+    vistos = set()
+    for item in itens_brutos:
+        pid = item.get("produto_id")
+        if pid not in mapa_cat or pid in vistos:
+            continue
+        vistos.add(pid)
+        prod = mapa_cat[pid]
+        qtd = item.get("quantidade")
+        if isinstance(qtd, str) and qtd.isdigit():
+            qtd = int(qtd)
+        elif not isinstance(qtd, int) or qtd <= 0:
+            qtd = None
+
+        itens_limpos.append(
+            {
+                "produto_id": pid,
+                "nome": prod["nome"],
+                "categoria": prod["categoria"],
+                "modo_padrao": prod["modo_padrao"],
+                "unidades_por_tela": prod["unidades_por_tela"],
+                "quantidade": qtd,
+                "observacao": str(item.get("observacao") or "").strip(),
+            }
+        )
+
+    return {
+        "resumo": str(
+            dados.get("resumo")
+            or f"Identifiquei {len(itens_limpos)} itens marcados na foto."
+        ).strip(),
+        "itens": itens_limpos,
+    }

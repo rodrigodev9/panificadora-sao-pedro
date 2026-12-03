@@ -14,11 +14,14 @@
   // Estado Global
   const state = {
     tab: "producao",
+    resumoView: "dia", // "dia" | "estatisticas"
     dataSelecionada: hojeLocalISO(),
+    mesEstatisticas: hojeLocalISO().slice(0, 7),
     catalogo: [],
     categorias: [],
     producao: null,
     resumo: null,
+    estatisticas: null,
 
     // Filtros
     buscaCatalogo: "",
@@ -35,9 +38,16 @@
 
     // Modal Produto
     prodModoPadrao: "unidade",
+    confirmarExcluirProdArmado: false,
+
+    // IA
+    iaHistorico: [],
+    iaEnviando: false,
+    itensFotoLidos: [],
   };
 
   let toastTimer = null;
+  let toastUndoId = null;
 
   // -------------------------------------------------------------------------
   // Utilitários de Data e API
@@ -58,6 +68,14 @@
     const m = String(d.getMonth() + 1).padStart(2, "0");
     const dd = String(d.getDate()).padStart(2, "0");
     return `${a}-${m}-${dd}`;
+  }
+
+  function somarMesesISO(mesISO, delta) {
+    const [ano, mes] = mesISO.split("-").map(Number);
+    const d = new Date(ano, mes - 1 + delta, 1);
+    const a = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    return `${a}-${m}`;
   }
 
   function formatarDataCabecalho(dataISO) {
@@ -92,11 +110,12 @@
   }
 
   async function apiFetch(url, options = {}) {
-    const config = {
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-      ...options,
-    };
-    const resp = await fetch(url, config);
+    const isForm = options.body instanceof FormData;
+    const headers = isForm
+      ? { ...(options.headers || {}) }
+      : { "Content-Type": "application/json", ...(options.headers || {}) };
+
+    const resp = await fetch(url, { ...options, headers });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const err = new Error(data.detail || "Erro ao comunicar com o servidor.");
@@ -106,14 +125,40 @@
     return data;
   }
 
-  function showToast(msg, tipo = "") {
+  function showToast(msg, tipo = "", undoId = null) {
     const el = document.getElementById("toast");
-    el.textContent = msg;
+    const msgEl = document.getElementById("toast-msg");
+    const undoBtn = document.getElementById("toast-undo-btn");
+
+    msgEl.textContent = msg;
+    toastUndoId = undoId;
+    undoBtn.classList.toggle("hidden", !undoId);
     el.className = "toast" + (tipo ? ` toast-${tipo}` : "");
+
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.classList.add("hidden");
-    }, 2600);
+      toastUndoId = null;
+    }, undoId ? 6500 : 2800);
+  }
+
+  async function executarUndo(undoId) {
+    if (!undoId) return;
+    try {
+      const resp = await apiFetch(`/api/undo/${encodeURIComponent(undoId)}`, { method: "POST" });
+      if (resp.data === state.dataSelecionada) {
+        state.producao = resp.producao;
+        renderProducao();
+      }
+      if (state.tab === "resumo") {
+        await recarregarResumoOuEstatisticas();
+      }
+      showToast("Ação desfeita com sucesso!", "success");
+      return true;
+    } catch (err) {
+      showToast(err.message, "error");
+      return false;
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -140,6 +185,42 @@
     renderResumo();
   }
 
+  async function carregarEstatisticas() {
+    state.estatisticas = await apiFetch(
+      `/api/estatisticas?mes=${encodeURIComponent(state.mesEstatisticas)}&data_ref=${encodeURIComponent(state.dataSelecionada)}`
+    );
+    renderEstatisticas();
+  }
+
+  async function recarregarResumoOuEstatisticas() {
+    if (state.resumoView === "estatisticas") {
+      await carregarEstatisticas();
+    } else {
+      await carregarResumo();
+    }
+  }
+
+  async function carregarStatusIA() {
+    const dot = document.getElementById("ia-status-dot");
+    const titulo = document.getElementById("ia-status-titulo");
+    const sub = document.getElementById("ia-status-sub");
+    try {
+      const st = await apiFetch("/api/ia/status");
+      dot.className = "status-dot " + (st.conectado ? "online" : "offline");
+      if (st.conectado) {
+        titulo.textContent = "Conectado ao Gemini";
+        sub.textContent = `Pronto • ${st.modelo}`;
+      } else {
+        titulo.textContent = "Gemini não configurado";
+        sub.textContent = "Verifique GEMINI_API_KEY no arquivo .env";
+      }
+    } catch (_) {
+      dot.className = "status-dot offline";
+      titulo.textContent = "Sem conexão com o servidor";
+      sub.textContent = "Verifique se o backend está rodando";
+    }
+  }
+
   async function recarregarAbaAtual() {
     atualizarCabecalhoData();
     if (state.tab === "producao") {
@@ -148,7 +229,9 @@
       await carregarCatalogo();
       renderCatalogo();
     } else if (state.tab === "resumo") {
-      await carregarResumo();
+      await recarregarResumoOuEstatisticas();
+    } else if (state.tab === "ia") {
+      await carregarStatusIA();
     }
   }
 
@@ -184,6 +267,7 @@
   async function mudarData(novaData) {
     if (!novaData) return;
     state.dataSelecionada = novaData;
+    state.mesEstatisticas = novaData.slice(0, 7);
     await recarregarAbaAtual();
   }
 
@@ -220,7 +304,7 @@
       listaEl.innerHTML = `
         <div class="empty-state">
           <h3>Nenhum produto selecionado para este dia</h3>
-          <p>Toque em <strong>+ Selecionar Produtos do Dia</strong> para marcar os itens que vão sair na produção.</p>
+          <p>Toque em <strong>+ Produtos do Dia</strong> ou use <strong>📷 Foto</strong> para marcar os itens da produção.</p>
         </div>
       `;
       return;
@@ -242,23 +326,73 @@
             `${item.qtd_fornadas} ${item.qtd_fornadas === 1 ? "fornada" : "fornadas"}`
           : "Toque para lançar";
 
+        const btnMaisTela =
+          p.modo_padrao === "tela" && p.unidades_por_tela
+            ? `<button type="button" class="quick-plus-btn" data-quick-tela="${escapeHtml(p.id)}" title="Somar +1 tela (${p.unidades_por_tela} un)">+1 tela</button>`
+            : "";
+
         return `
-          <button type="button" class="prod-card ${lancado ? "lancado" : ""}" data-open-fornada="${escapeHtml(p.id)}">
-            <div class="prod-info">
-              <p class="prod-nome">${escapeHtml(p.nome)}</p>
-              <div class="prod-meta">
-                <span class="tag">${escapeHtml(p.categoria)}</span>
-                ${tagPadrao}
+          <div class="prod-row-wrap ${lancado ? "lancado" : ""}">
+            <button type="button" class="prod-row-main" data-open-fornada="${escapeHtml(p.id)}">
+              <div class="prod-info">
+                <p class="prod-nome">${escapeHtml(p.nome)}</p>
+                <div class="prod-meta">
+                  <span class="tag">${escapeHtml(p.categoria)}</span>
+                  ${tagPadrao}
+                </div>
               </div>
+              <div class="prod-total-col">
+                <span class="qty-badge ${lancado ? "positivo" : ""}">${item.total_unidades} un</span>
+                <div class="qty-sub">${escapeHtml(sub)}</div>
+              </div>
+            </button>
+            <div class="prod-row-actions">
+              ${btnMaisTela}
+              <button type="button" class="quick-del-btn" data-quick-del="${escapeHtml(p.id)}" aria-label="Remover ${escapeHtml(p.nome)} do dia" title="Remover do dia">🗑</button>
             </div>
-            <div class="prod-total-col">
-              <span class="qty-badge ${lancado ? "positivo" : ""}">${item.total_unidades} un</span>
-              <div class="qty-sub">${escapeHtml(sub)}</div>
-            </div>
-          </button>
+          </div>
         `;
       })
       .join("");
+  }
+
+  async function somarUmaTelaRapido(produtoId) {
+    const item = (state.producao?.itens || []).find((i) => i.produto.id === produtoId);
+    if (!item || !item.produto.unidades_por_tela) return;
+    try {
+      const resp = await apiFetch(`/api/producao/${state.dataSelecionada}/fornadas`, {
+        method: "POST",
+        body: JSON.stringify({
+          produto_id: produtoId,
+          modo: "tela",
+          qtd_telas: 1,
+          unidades_por_tela: item.produto.unidades_por_tela,
+          soltos: 0,
+        }),
+      });
+      state.producao = resp.producao;
+      renderProducao();
+      showToast(`+1 tela (+${item.produto.unidades_por_tela} un) em ${item.produto.nome}`, "success", resp.undo_id);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function removerProdutoDiretoDoDia(produtoId) {
+    const item = (state.producao?.itens || []).find((i) => i.produto.id === produtoId);
+    const nome = item ? item.produto.nome : produtoId;
+    try {
+      const resp = await apiFetch(
+        `/api/producao/${state.dataSelecionada}/produtos/${encodeURIComponent(produtoId)}`,
+        { method: "DELETE" }
+      );
+      state.producao = resp.producao;
+      renderProducao();
+      fecharModal("modal-fornada");
+      showToast(`${nome} removido do dia.`, "", resp.undo_id);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -333,23 +467,22 @@
 
   async function alternarProdutoNoDia(produtoId) {
     try {
-      await apiFetch(`/api/producao/${state.dataSelecionada}/selecao/toggle`, {
+      const resp = await apiFetch(`/api/producao/${state.dataSelecionada}/selecao/toggle`, {
         method: "POST",
         body: JSON.stringify({ produto_id: produtoId, forcar_remocao: false }),
       });
       await carregarProducao();
+      if (!resp.selecionado && resp.undo_id) {
+        showToast("Produto desmarcado.", "", resp.undo_id);
+      }
     } catch (err) {
       if (err.status === 409) {
-        const confirmar = window.confirm(
-          "Este produto já tem fornadas lançadas hoje. Deseja removê-lo da lista e zerar as fornadas de hoje?"
-        );
-        if (!confirmar) return;
-        await apiFetch(`/api/producao/${state.dataSelecionada}/selecao/toggle`, {
+        const resp = await apiFetch(`/api/producao/${state.dataSelecionada}/selecao/toggle`, {
           method: "POST",
           body: JSON.stringify({ produto_id: produtoId, forcar_remocao: true }),
         });
         await carregarProducao();
-        showToast("Produto removido do dia.", "success");
+        showToast("Produto removido do dia.", "", resp.undo_id);
       } else {
         showToast(err.message, "error");
       }
@@ -372,13 +505,12 @@
     document.getElementById("fornada-produto-nome").textContent = p.nome;
     atualizarCabecalhoModalFornada(item);
 
-    // Reseta campos para nova fornada usando modo_padrao do produto
     definirModoFornada(p.modo_padrao || "unidade");
     document.getElementById("input-qtd-telas").value = "1";
     document.getElementById("input-un-por-tela").value = p.unidades_por_tela ?? "";
     document.getElementById("chk-salvar-padrao").checked = p.unidades_por_tela == null;
     document.getElementById("input-soltos").value = "0";
-    document.getElementById("input-un-direta").value = "0";
+    document.getElementById("input-un-direta").value = "";
 
     document.getElementById("banner-edicao-fornada").classList.add("hidden");
     renderHistoricoFornadasModal(item);
@@ -390,6 +522,7 @@
     const detalhe = descreverTelasSoltos(item.total_telas, item.total_soltos, item.qtd_fornadas);
     document.getElementById("fornada-acumulado").textContent =
       `Acumulado hoje: ${item.total_unidades} un${detalhe ? ` (${detalhe})` : ""}`;
+    document.getElementById("btn-zerar-produto").classList.toggle("hidden", item.total_unidades <= 0);
   }
 
   function definirModoFornada(modo) {
@@ -442,7 +575,7 @@
 
     if (dados.modo === "tela") {
       if (dados.qtd_telas > 0 && !dados.unidades_por_tela) {
-        formulaEl.textContent = "Informe quantas unidades cabem por tela";
+        formulaEl.textContent = "Toque em um atalho de unidades/tela (12, 24, 30...)";
       } else {
         const parteTelas = `${dados.qtd_telas} ${dados.qtd_telas === 1 ? "tela" : "telas"} × ${dados.unidades_por_tela || 0} un`;
         formulaEl.textContent = dados.soltos > 0 ? `${parteTelas} + ${dados.soltos} soltos` : parteTelas;
@@ -483,7 +616,7 @@
     const lista = document.getElementById("lista-historico-fornadas");
     const btnZerar = document.getElementById("btn-zerar-produto");
 
-    btnZerar.textContent = state.confirmarZerarArmado ? "Confirmar zerar?" : "Zerar dia";
+    btnZerar.textContent = state.confirmarZerarArmado ? "Confirmar zerar?" : "Zerar hoje";
 
     if (!item.fornadas.length) {
       secao.classList.add("hidden");
@@ -508,7 +641,7 @@
             </div>
             <div class="fornada-item-acoes">
               <button type="button" class="mini-btn" data-edit-fornada="${f.id}">Editar</button>
-              <button type="button" class="mini-btn mini-btn-danger" data-del-fornada="${f.id}">✕</button>
+              <button type="button" class="mini-btn mini-btn-danger" data-del-fornada="${f.id}">🗑</button>
             </div>
           </div>
         `;
@@ -523,7 +656,7 @@
     const dados = lerValoresFornada();
     if (!dados.valido) {
       if (dados.modo === "tela" && dados.qtd_telas > 0 && !dados.unidades_por_tela) {
-        showToast("Informe quantas unidades cabem por tela.", "error");
+        showToast("Escolha ou digite quantas unidades cabem por tela.", "error");
         document.getElementById("input-un-por-tela").focus();
       } else {
         showToast("Informe uma quantidade maior que zero.", "error");
@@ -545,7 +678,7 @@
             salvar_padrao: dados.salvar_padrao,
           }),
         });
-        showToast("Fornada atualizada!", "success");
+        showToast("Fornada atualizada!", "success", resp.undo_id);
       } else {
         resp = await apiFetch(`/api/producao/${state.dataSelecionada}/fornadas`, {
           method: "POST",
@@ -559,7 +692,7 @@
             salvar_padrao: dados.salvar_padrao,
           }),
         });
-        showToast(`+${dados.total_unidades} un somadas em ${item.produto.nome}!`, "success");
+        showToast(`+${dados.total_unidades} un em ${item.produto.nome}!`, "success", resp.undo_id);
       }
 
       state.producao = resp.producao;
@@ -614,7 +747,7 @@
         renderHistoricoFornadasModal(atualizado);
         atualizarPreviewFornada();
       }
-      showToast("Fornada removida.", "success");
+      showToast("Fornada excluída.", "", resp.undo_id);
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -645,14 +778,14 @@
         renderHistoricoFornadasModal(atualizado);
         atualizarPreviewFornada();
       }
-      showToast(`Produção de ${item.produto.nome} zerada.`, "success");
+      showToast(`Produção de ${item.produto.nome} zerada.`, "", resp.undo_id);
     } catch (err) {
       showToast(err.message, "error");
     }
   }
 
   // -------------------------------------------------------------------------
-  // Renderização e Ações — Aba 2: Catálogo
+  // Aba 2: Catálogo
   // -------------------------------------------------------------------------
 
   function renderChipsCategoria(containerId, selecionada, onSelect) {
@@ -752,6 +885,10 @@
     const catInput = document.getElementById("prod-categoria");
     const unTelaInput = document.getElementById("prod-un-tela");
     const ativoInput = document.getElementById("prod-ativo");
+    const btnExcluir = document.getElementById("btn-excluir-produto-catalogo");
+
+    state.confirmarExcluirProdArmado = false;
+    btnExcluir.textContent = "🗑 Excluir Produto do Catálogo";
 
     if (produtoId) {
       const p = state.catalogo.find((x) => x.id === produtoId);
@@ -763,6 +900,7 @@
       unTelaInput.value = p.unidades_por_tela ?? "";
       ativoInput.checked = p.ativo;
       definirModoProdutoModal(p.modo_padrao || "unidade");
+      btnExcluir.classList.remove("hidden");
     } else {
       titulo.textContent = "Novo Produto";
       idInput.value = "";
@@ -771,6 +909,7 @@
       unTelaInput.value = "";
       ativoInput.checked = true;
       definirModoProdutoModal("unidade");
+      btnExcluir.classList.add("hidden");
     }
 
     abrirModal("modal-produto");
@@ -819,7 +958,7 @@
             ativo,
           }),
         });
-        showToast("Produto cadastrado no catálogo!", "success");
+        showToast("Produto cadastrado!", "success");
       }
 
       await carregarCatalogo();
@@ -830,9 +969,40 @@
     }
   }
 
+  async function excluirProdutoDoCatalogo() {
+    const id = document.getElementById("prod-id").value.trim();
+    if (!id) return;
+
+    const btn = document.getElementById("btn-excluir-produto-catalogo");
+    if (!state.confirmarExcluirProdArmado) {
+      state.confirmarExcluirProdArmado = true;
+      btn.textContent = "Confirmar exclusão permanente?";
+      return;
+    }
+
+    try {
+      const resp = await apiFetch(`/api/produtos/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await carregarCatalogo();
+      renderCatalogo();
+      fecharModal("modal-produto");
+      showToast(`${resp.nome} excluído do catálogo.`, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
   // -------------------------------------------------------------------------
-  // Renderização e Ações — Aba 3: Resumo
+  // Aba 3: Resumo + Estatísticas
   // -------------------------------------------------------------------------
+
+  async function mudarSubtabResumo(view) {
+    state.resumoView = view;
+    document.getElementById("subtab-resumo-dia").classList.toggle("active", view === "dia");
+    document.getElementById("subtab-estatisticas").classList.toggle("active", view === "estatisticas");
+    document.getElementById("view-resumo-dia").classList.toggle("hidden", view !== "dia");
+    document.getElementById("view-estatisticas").classList.toggle("hidden", view !== "estatisticas");
+    await recarregarResumoOuEstatisticas();
+  }
 
   function renderResumo() {
     const r = state.resumo;
@@ -877,6 +1047,110 @@
       .join("");
   }
 
+  function renderEstatisticas() {
+    const est = state.estatisticas;
+    if (!est) return;
+
+    document.getElementById("label-mes-estat").textContent = est.mes_label;
+    document.getElementById("est-mes-unidades").textContent = est.resumo_mes.total_unidades;
+    document.getElementById("est-mes-dias").textContent = est.resumo_mes.dias_com_producao;
+    document.getElementById("est-mes-media").textContent = est.resumo_mes.media_por_dia_ativo;
+
+    // 1. Mapa de calor
+    const hmEl = document.getElementById("heatmap-grid");
+    const blanks = Array.from({ length: est.primeiro_weekday }, () => `<div class="hm-cell hm-blank"></div>`).join("");
+    const cells = est.mapa_calor
+      .map(
+        (d) => `
+          <button type="button" class="hm-cell hm-${d.nivel}" data-jump-date="${d.data}" title="${d.data}: ${d.total_unidades} un">
+            <span>${d.dia}</span>
+            ${d.total_unidades > 0 ? `<span class="hm-cell-sub">${d.total_unidades}</span>` : ""}
+          </button>
+        `
+      )
+      .join("");
+    hmEl.innerHTML = blanks + cells;
+
+    // 2. Média histórica do dia da semana atual
+    const wd = est.media_dia_semana_atual;
+    document.getElementById("est-wd-atual-titulo").textContent = `Média de ${wd.dia_semana}`;
+    document.getElementById("est-wd-atual-badge").textContent =
+      `${wd.media_total_unidades} un (${wd.dias_base} ${wd.dias_base === 1 ? "dia" : "dias"})`;
+    const wdListEl = document.getElementById("est-wd-atual-lista");
+    if (!wd.por_produto.length) {
+      wdListEl.innerHTML = `<p class="stat-card-hint">Ainda não há histórico registrado para ${escapeHtml(wd.dia_semana)}.</p>`;
+    } else {
+      wdListEl.innerHTML = wd.por_produto
+        .map(
+          (p) => `
+            <div class="stat-item">
+              <strong>${escapeHtml(p.nome)}</strong>
+              <span class="tag tag-tela">~${p.media_unidades} un</span>
+            </div>
+          `
+        )
+        .join("");
+    }
+
+    // 3. Volume por dia da semana
+    const maxWd = Math.max(...est.volume_por_dia_semana.map((x) => x.total_unidades), 1);
+    document.getElementById("est-bars-weekday").innerHTML = est.volume_por_dia_semana
+      .map((d) => {
+        const pct = d.total_unidades > 0 ? Math.max(8, Math.round((d.total_unidades / maxWd) * 100)) : 0;
+        const ehAtual = d.dia_semana_idx === wd.dia_semana_idx;
+        return `
+          <div class="bar-col">
+            <span class="bar-val">${d.total_unidades}</span>
+            <div class="bar-track">
+              <div class="bar-fill ${ehAtual ? "hoje-wd" : ""}" style="height: ${pct}%"></div>
+            </div>
+            <span class="bar-lbl">${d.label}</span>
+          </div>
+        `;
+      })
+      .join("");
+
+    // 4. Balcão vs Encomenda
+    const be = est.balcao_vs_encomenda;
+    document.getElementById("split-bar-balcao").style.width = `${be.balcao_pct || (be.encomenda_pct ? 0 : 100)}%`;
+    document.getElementById("split-bar-encomenda").style.width = `${be.encomenda_pct}%`;
+    document.getElementById("lbl-balcao-stat").textContent = `Balcão: ${be.balcao_unidades} un (${be.balcao_pct}%)`;
+    document.getElementById("lbl-encomenda-stat").textContent = `Encomenda: ${be.encomenda_unidades} un (${be.encomenda_pct}%)`;
+
+    // 5. Ranking + Frequência + Tendência
+    const rankEl = document.getElementById("est-ranking-lista");
+    if (!est.ranking_produtos.length) {
+      rankEl.innerHTML = `<p class="stat-card-hint">Sem produção registrada em ${escapeHtml(est.mes_label)}.</p>`;
+    } else {
+      rankEl.innerHTML = est.ranking_produtos
+        .map((r, i) => {
+          let tendBadge = `<span class="tag">→ Estável</span>`;
+          if (r.tendencia === "subindo") {
+            tendBadge = `<span class="tag tag-up">↑ Subindo (+${r.variacao_pct}%)</span>`;
+          } else if (r.tendencia === "caindo") {
+            tendBadge = `<span class="tag tag-down">↓ Caindo (${r.variacao_pct}%)</span>`;
+          }
+          const telasTxt = r.total_telas > 0 ? ` • ${r.total_telas} telas` : "";
+          return `
+            <div class="stat-item">
+              <div class="prod-info">
+                <strong>#${i + 1} ${escapeHtml(r.nome)}</strong>
+                <div class="prod-meta">
+                  <span class="tag">${r.frequencia_dias_mes} ${r.frequencia_dias_mes === 1 ? "dia" : "dias"} no mês</span>
+                  ${tendBadge}
+                </div>
+              </div>
+              <div class="prod-total-col">
+                <span class="qty-badge positivo">${r.total_unidades} un</span>
+                ${telasTxt ? `<div class="qty-sub">${escapeHtml(telasTxt.trim())}</div>` : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
   async function copiarResumoTexto() {
     const texto = state.resumo?.texto;
     if (!texto) return;
@@ -912,14 +1186,188 @@
       btn.classList.remove("btn-primary");
       btn.classList.add("btn-success");
       btn.textContent = "Resumo Copiado!";
-      showToast("Resumo copiado para a área de transferência!", "success");
+      showToast("Resumo copiado!", "success");
       setTimeout(() => {
         btn.classList.remove("btn-success");
         btn.classList.add("btn-primary");
         btn.textContent = "Copiar Resumo";
       }, 1800);
     } else {
-      showToast("Não foi possível copiar automaticamente. Copie da prévia abaixo.", "error");
+      showToast("Copie manualmente pela prévia abaixo.", "error");
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Aba 4: IA (Chat + Comandos com Desfazer + Leitura de Foto)
+  // -------------------------------------------------------------------------
+
+  function adicionarBolhaChat(role, texto, acoes = [], undoId = null) {
+    const log = document.getElementById("ia-chat-log");
+    const div = document.createElement("div");
+    div.className = `chat-bubble ${role === "user" ? "chat-user" : "chat-ai"}`;
+
+    let html = `<p>${escapeHtml(texto).replace(/\n/g, "<br>")}</p>`;
+    if (acoes && acoes.length) {
+      const itensHtml = acoes
+        .map((a) => `<span class="chat-acao-tag">✓ ${escapeHtml(a)}</span>`)
+        .join("");
+      const undoHtml = undoId
+        ? `<button type="button" class="mini-btn mini-btn-danger" data-chat-undo="${escapeHtml(undoId)}">↩ Desfazer ação</button>`
+        : "";
+      html += `<div class="chat-acoes-box">${itensHtml}${undoHtml}</div>`;
+    }
+
+    div.innerHTML = html;
+    log.appendChild(div);
+    div.scrollIntoView({ behavior: "smooth", block: "end" });
+    return div;
+  }
+
+  async function enviarMensagemIA(mensagem) {
+    const texto = mensagem.trim();
+    if (!texto || state.iaEnviando) return;
+
+    state.iaEnviando = true;
+    const input = document.getElementById("input-ia-msg");
+    const btn = document.getElementById("btn-ia-enviar");
+    input.value = "";
+    btn.disabled = true;
+    btn.textContent = "...";
+
+    adicionarBolhaChat("user", texto);
+    const pensando = adicionarBolhaChat("ai", "Pensando...");
+
+    try {
+      const resp = await apiFetch("/api/ia/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          mensagem: texto,
+          data: state.dataSelecionada,
+          historico: state.iaHistorico,
+        }),
+      });
+
+      pensando.remove();
+      adicionarBolhaChat("ai", resp.resposta, resp.acoes_executadas, resp.undo_id);
+
+      state.iaHistorico.push({ role: "user", text: texto });
+      state.iaHistorico.push({ role: "assistant", text: resp.resposta });
+      if (state.iaHistorico.length > 12) {
+        state.iaHistorico = state.iaHistorico.slice(-12);
+      }
+
+      if (resp.acoes_executadas && resp.acoes_executadas.length) {
+        state.producao = resp.producao;
+        renderProducao();
+        await carregarCatalogo();
+        showToast("Comando executado pela IA!", "success", resp.undo_id);
+      }
+    } catch (err) {
+      pensando.remove();
+      adicionarBolhaChat("ai", `Erro: ${err.message}`);
+      showToast(err.message, "error");
+    } finally {
+      state.iaEnviando = false;
+      btn.disabled = false;
+      btn.textContent = "Enviar";
+    }
+  }
+
+  async function processarFotoFolha(arquivo) {
+    if (!arquivo) return;
+    showToast("Lendo foto com o Gemini...", "");
+
+    const fd = new FormData();
+    fd.append("file", arquivo);
+    fd.append("data", state.dataSelecionada);
+
+    try {
+      const resp = await apiFetch("/api/ia/ler-foto", {
+        method: "POST",
+        body: fd,
+      });
+
+      state.itensFotoLidos = (resp.itens || []).map((it) => ({
+        ...it,
+        selecionado: true,
+      }));
+
+      document.getElementById("subtitulo-foto-ia").textContent =
+        resp.resumo || "Confira e corrija em 1 toque";
+      renderListaFotoIA();
+      abrirModal("modal-foto-ia");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function renderListaFotoIA() {
+    const listaEl = document.getElementById("lista-foto-ia");
+    const ativos = state.itensFotoLidos.filter((i) => i.selecionado);
+    document.getElementById("contador-foto-ia").textContent =
+      `${ativos.length} ${ativos.length === 1 ? "item" : "itens"}`;
+
+    if (!state.itensFotoLidos.length) {
+      listaEl.innerHTML = `<div class="empty-state"><p>Nenhum item marcado foi identificado na foto. Tente uma foto mais nítida e de frente para a folha.</p></div>`;
+      return;
+    }
+
+    listaEl.innerHTML = state.itensFotoLidos
+      .map(
+        (it, idx) => `
+          <div class="foto-item-row">
+            <label class="foto-item-check">
+              <input type="checkbox" data-foto-toggle="${idx}" ${it.selecionado ? "checked" : ""} />
+              <div class="prod-info">
+                <p class="prod-nome">${escapeHtml(it.nome)}</p>
+                <div class="prod-meta">
+                  <span class="tag">${escapeHtml(it.categoria)}</span>
+                  ${it.observacao ? `<span class="tag tag-tela">${escapeHtml(it.observacao)}</span>` : ""}
+                </div>
+              </div>
+            </label>
+            <input
+              type="number"
+              inputmode="numeric"
+              min="1"
+              class="foto-qty-input"
+              placeholder="só marcar"
+              data-foto-qty="${idx}"
+              value="${it.quantidade ?? ""}"
+            />
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  async function aplicarFotoConfirmada() {
+    const selecionados = state.itensFotoLidos
+      .filter((i) => i.selecionado)
+      .map((i) => ({
+        produto_id: i.produto_id,
+        quantidade: i.quantidade && i.quantidade > 0 ? i.quantidade : null,
+      }));
+
+    if (!selecionados.length) {
+      showToast("Marque pelo menos 1 item para aplicar.", "error");
+      return;
+    }
+
+    try {
+      const resp = await apiFetch("/api/ia/aplicar-foto", {
+        method: "POST",
+        body: JSON.stringify({
+          data: state.dataSelecionada,
+          itens: selecionados,
+        }),
+      });
+      state.producao = resp.producao;
+      fecharModal("modal-foto-ia");
+      await mudarAba("producao");
+      showToast(`${resp.aplicados} itens aplicados da foto!`, "success", resp.undo_id);
+    } catch (err) {
+      showToast(err.message, "error");
     }
   }
 
@@ -945,6 +1393,20 @@
   // -------------------------------------------------------------------------
 
   function registrarEventos() {
+    // Auto-selecionar inputs numéricos ao focar (evita digitar "024")
+    document.addEventListener("focusin", (e) => {
+      if (e.target.classList && e.target.classList.contains("auto-select")) {
+        e.target.select();
+      }
+    });
+
+    // Toast Undo
+    document.getElementById("toast-undo-btn").addEventListener("click", async () => {
+      const uid = toastUndoId;
+      document.getElementById("toast").classList.add("hidden");
+      await executarUndo(uid);
+    });
+
     // Abas inferiores
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.addEventListener("click", () => mudarAba(btn.dataset.tab));
@@ -964,10 +1426,55 @@
       mudarData(hojeLocalISO());
     });
 
+    // Foto da folha (botão na Produção e botão na IA)
+    const inputFoto = document.getElementById("input-foto-folha");
+    document.getElementById("btn-foto-rapida").addEventListener("click", () => inputFoto.click());
+    document.getElementById("btn-ia-foto").addEventListener("click", () => inputFoto.click());
+    inputFoto.addEventListener("change", (e) => {
+      const arq = e.target.files?.[0];
+      e.target.value = "";
+      if (arq) processarFotoFolha(arq);
+    });
+
+    // Modal Revisão Foto IA
+    document.getElementById("lista-foto-ia").addEventListener("change", (e) => {
+      const chk = e.target.closest("[data-foto-toggle]");
+      if (chk) {
+        const idx = parseInt(chk.dataset.fotoToggle, 10);
+        if (state.itensFotoLidos[idx]) {
+          state.itensFotoLidos[idx].selecionado = chk.checked;
+          const ativos = state.itensFotoLidos.filter((i) => i.selecionado);
+          document.getElementById("contador-foto-ia").textContent =
+            `${ativos.length} ${ativos.length === 1 ? "item" : "itens"}`;
+        }
+      }
+    });
+    document.getElementById("lista-foto-ia").addEventListener("input", (e) => {
+      const inp = e.target.closest("[data-foto-qty]");
+      if (inp) {
+        const idx = parseInt(inp.dataset.fotoQty, 10);
+        const val = parseInt(inp.value, 10);
+        if (state.itensFotoLidos[idx]) {
+          state.itensFotoLidos[idx].quantidade = val > 0 ? val : null;
+        }
+      }
+    });
+    document.getElementById("btn-aplicar-foto-ia").addEventListener("click", aplicarFotoConfirmada);
+
     // Produção
     document.getElementById("btn-abrir-seletor").addEventListener("click", abrirSeletorDia);
 
     document.getElementById("lista-producao").addEventListener("click", (e) => {
+      const delBtn = e.target.closest("[data-quick-del]");
+      if (delBtn) {
+        removerProdutoDiretoDoDia(delBtn.dataset.quickDel);
+        return;
+      }
+      const plusBtn = e.target.closest("[data-quick-tela]");
+      if (plusBtn) {
+        somarUmaTelaRapido(plusBtn.dataset.quickTela);
+        return;
+      }
       const card = e.target.closest("[data-open-fornada]");
       if (card) abrirModalFornada(card.dataset.openFornada);
     });
@@ -1017,6 +1524,18 @@
         return;
       }
 
+      const unTelaChip = e.target.closest("[data-set-un-tela]");
+      if (unTelaChip) {
+        const input = document.getElementById("input-un-por-tela");
+        input.value = unTelaChip.dataset.setUnTela;
+        const atual = state.itemModalAtual?.produto.unidades_por_tela;
+        if (parseInt(input.value, 10) !== atual) {
+          document.getElementById("chk-salvar-padrao").checked = true;
+        }
+        atualizarPreviewFornada();
+        return;
+      }
+
       const addChip = e.target.closest("[data-add-target]");
       if (addChip) {
         const input = document.getElementById(addChip.dataset.addTarget);
@@ -1041,6 +1560,11 @@
     document.getElementById("btn-confirmar-fornada").addEventListener("click", salvarFornadaModal);
     document.getElementById("btn-cancelar-edicao-fornada").addEventListener("click", cancelarEdicaoFornada);
     document.getElementById("btn-zerar-produto").addEventListener("click", zerarProdutoNoDia);
+    document.getElementById("btn-remover-do-dia").addEventListener("click", () => {
+      if (state.itemModalAtual) {
+        removerProdutoDiretoDoDia(state.itemModalAtual.produto.id);
+      }
+    });
 
     // Catálogo
     document.getElementById("input-busca-catalogo").addEventListener("input", (e) => {
@@ -1059,9 +1583,46 @@
     document.getElementById("prod-modo-tela").addEventListener("click", () => definirModoProdutoModal("tela"));
     document.getElementById("prod-modo-unidade").addEventListener("click", () => definirModoProdutoModal("unidade"));
     document.getElementById("form-produto").addEventListener("submit", salvarProdutoModal);
+    document.getElementById("btn-excluir-produto-catalogo").addEventListener("click", excluirProdutoDoCatalogo);
 
-    // Resumo
+    // Resumo & Estatísticas
+    document.querySelectorAll("[data-resumo-view]").forEach((btn) => {
+      btn.addEventListener("click", () => mudarSubtabResumo(btn.dataset.resumoView));
+    });
     document.getElementById("btn-copiar-resumo").addEventListener("click", copiarResumoTexto);
+    document.getElementById("btn-prev-mes").addEventListener("click", async () => {
+      state.mesEstatisticas = somarMesesISO(state.mesEstatisticas, -1);
+      await carregarEstatisticas();
+    });
+    document.getElementById("btn-next-mes").addEventListener("click", async () => {
+      state.mesEstatisticas = somarMesesISO(state.mesEstatisticas, 1);
+      await carregarEstatisticas();
+    });
+    document.getElementById("heatmap-grid").addEventListener("click", async (e) => {
+      const cell = e.target.closest("[data-jump-date]");
+      if (!cell) return;
+      state.dataSelecionada = cell.dataset.jumpDate;
+      await mudarSubtabResumo("dia");
+      atualizarCabecalhoData();
+    });
+
+    // Aba IA
+    document.querySelectorAll("[data-ia-prompt]").forEach((btn) => {
+      btn.addEventListener("click", () => enviarMensagemIA(btn.dataset.iaPrompt));
+    });
+    document.getElementById("form-ia-chat").addEventListener("submit", (e) => {
+      e.preventDefault();
+      enviarMensagemIA(document.getElementById("input-ia-msg").value);
+    });
+    document.getElementById("ia-chat-log").addEventListener("click", async (e) => {
+      const undoBtn = e.target.closest("[data-chat-undo]");
+      if (!undoBtn) return;
+      const ok = await executarUndo(undoBtn.dataset.chatUndo);
+      if (ok) {
+        undoBtn.textContent = "✓ Ação desfeita";
+        undoBtn.disabled = true;
+      }
+    });
 
     // Fechar modais
     document.querySelectorAll("[data-close-modal]").forEach((btn) => {

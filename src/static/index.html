@@ -20,7 +20,7 @@
         <button id="btn-hoje" type="button" class="btn-hoje hidden" title="Voltar para hoje">Hoje</button>
       </div>
 
-      <!-- Barra de Data (visível nas abas Produção e Resumo) -->
+      <!-- Barra de Data (Produção, Resumo e IA) -->
       <div id="date-bar" class="date-bar">
         <button id="btn-prev-day" type="button" class="icon-btn" aria-label="Dia anterior">‹</button>
         <label class="date-display" for="input-data">
@@ -30,6 +30,9 @@
         <button id="btn-next-day" type="button" class="icon-btn" aria-label="Próximo dia">›</button>
       </div>
     </header>
+
+    <!-- Input oculto de foto (compartilhado entre Produção e IA) -->
+    <input id="input-foto-folha" type="file" accept="image/*" capture="environment" class="hidden" />
 
     <!-- Conteúdo Principal -->
     <main class="app-main">
@@ -50,9 +53,14 @@
           </div>
         </div>
 
-        <button id="btn-abrir-seletor" type="button" class="btn btn-primary btn-block btn-lg">
-          + Selecionar Produtos do Dia
-        </button>
+        <div class="action-row-prod">
+          <button id="btn-abrir-seletor" type="button" class="btn btn-primary btn-lg flex-1">
+            + Produtos do Dia
+          </button>
+          <button id="btn-foto-rapida" type="button" class="btn btn-secondary btn-lg" title="Ler folha impressa pela câmera com IA">
+            📷 Foto
+          </button>
+        </div>
 
         <div id="lista-producao" class="card-list" aria-live="polite"></div>
       </section>
@@ -84,44 +92,192 @@
         <div id="lista-catalogo" class="card-list"></div>
       </section>
 
-      <!-- ABA 3: RESUMO -->
+      <!-- ABA 3: RESUMO + ESTATÍSTICAS -->
       <section id="tab-resumo" class="tab-panel" aria-labelledby="nav-resumo">
-        <div class="resumo-header-card">
-          <div class="resumo-meta">
-            <span id="resumo-data-titulo" class="resumo-data-titulo">—</span>
-            <span id="resumo-dia-semana" class="resumo-dia-semana">—</span>
+        <div class="segmented" role="tablist" aria-label="Visão do resumo">
+          <button id="subtab-resumo-dia" type="button" class="seg-btn active" data-resumo-view="dia">
+            Resumo do Dia
+          </button>
+          <button id="subtab-estatisticas" type="button" class="seg-btn" data-resumo-view="estatisticas">
+            Estatísticas
+          </button>
+        </div>
+
+        <!-- Sub-visão 1: Resumo do Dia -->
+        <div id="view-resumo-dia" class="subview-stack">
+          <div class="resumo-header-card">
+            <div class="resumo-meta">
+              <span id="resumo-data-titulo" class="resumo-data-titulo">—</span>
+              <span id="resumo-dia-semana" class="resumo-dia-semana">—</span>
+            </div>
+            <div class="resumo-totais-grid">
+              <div class="resumo-total-box">
+                <span class="kpi-label">Total Unidades</span>
+                <strong id="resumo-total-unidades" class="kpi-value">0</strong>
+              </div>
+              <div class="resumo-total-box">
+                <span class="kpi-label">Total Telas</span>
+                <strong id="resumo-total-telas" class="kpi-value">0</strong>
+              </div>
+              <div class="resumo-total-box">
+                <span class="kpi-label">Produtos</span>
+                <strong id="resumo-total-itens" class="kpi-value">0</strong>
+              </div>
+            </div>
           </div>
-          <div class="resumo-totais-grid">
-            <div class="resumo-total-box">
-              <span class="kpi-label">Total Unidades</span>
-              <strong id="resumo-total-unidades" class="kpi-value">0</strong>
-            </div>
-            <div class="resumo-total-box">
-              <span class="kpi-label">Total Telas</span>
-              <strong id="resumo-total-telas" class="kpi-value">0</strong>
-            </div>
-            <div class="resumo-total-box">
-              <span class="kpi-label">Produtos</span>
-              <strong id="resumo-total-itens" class="kpi-value">0</strong>
-            </div>
+
+          <button id="btn-copiar-resumo" type="button" class="btn btn-primary btn-block btn-lg">
+            Copiar Resumo
+          </button>
+
+          <div id="lista-resumo" class="card-list"></div>
+
+          <div class="resumo-texto-box">
+            <div class="resumo-texto-header">Prévia do texto para envio</div>
+            <pre id="resumo-texto-preview" class="resumo-texto-pre"></pre>
           </div>
         </div>
 
-        <button id="btn-copiar-resumo" type="button" class="btn btn-primary btn-block btn-lg">
-          Copiar Resumo
-        </button>
+        <!-- Sub-visão 2: Estatísticas e Raio-X -->
+        <div id="view-estatisticas" class="subview-stack hidden">
+          <div class="month-bar">
+            <button id="btn-prev-mes" type="button" class="icon-btn-sm" aria-label="Mês anterior">‹</button>
+            <strong id="label-mes-estat" class="month-label">—</strong>
+            <button id="btn-next-mes" type="button" class="icon-btn-sm" aria-label="Próximo mês">›</button>
+          </div>
 
-        <div id="lista-resumo" class="card-list"></div>
+          <div class="kpi-strip">
+            <div class="kpi-card">
+              <span class="kpi-label">Un. no Mês</span>
+              <strong id="est-mes-unidades" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Dias Ativos</span>
+              <strong id="est-mes-dias" class="kpi-value">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Média / Dia</span>
+              <strong id="est-mes-media" class="kpi-value">0</strong>
+            </div>
+          </div>
 
-        <div class="resumo-texto-box">
-          <div class="resumo-texto-header">Prévia do texto para envio</div>
-          <pre id="resumo-texto-preview" class="resumo-texto-pre"></pre>
+          <!-- Mapa de Calor -->
+          <div class="stat-card">
+            <div class="stat-card-header">
+              <h3 class="stat-card-title">Mapa de Calor da Produção</h3>
+              <span class="stat-card-hint">Toque no dia para abrir</span>
+            </div>
+            <div class="heatmap-weekdays">
+              <span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span>
+            </div>
+            <div id="heatmap-grid" class="heatmap-grid"></div>
+            <div class="heatmap-legend">
+              <span>Menos</span>
+              <i class="hm-dot hm-0"></i>
+              <i class="hm-dot hm-1"></i>
+              <i class="hm-dot hm-2"></i>
+              <i class="hm-dot hm-3"></i>
+              <i class="hm-dot hm-4"></i>
+              <span>Mais</span>
+            </div>
+          </div>
+
+          <!-- Média Histórica do Dia da Semana Atual -->
+          <div class="stat-card">
+            <div class="stat-card-header">
+              <h3 id="est-wd-atual-titulo" class="stat-card-title">Média Histórica do Dia</h3>
+              <span id="est-wd-atual-badge" class="tag tag-tela">0 un</span>
+            </div>
+            <div id="est-wd-atual-lista" class="stat-list"></div>
+          </div>
+
+          <!-- Volume por Dia da Semana -->
+          <div class="stat-card">
+            <div class="stat-card-header">
+              <h3 class="stat-card-title">Volume por Dia da Semana</h3>
+              <span class="stat-card-hint">Acumulado</span>
+            </div>
+            <div id="est-bars-weekday" class="bars-weekday"></div>
+          </div>
+
+          <!-- Balcão vs Encomenda -->
+          <div class="stat-card">
+            <div class="stat-card-header">
+              <h3 class="stat-card-title">Balcão vs. Encomenda</h3>
+              <span class="stat-card-hint">No mês</span>
+            </div>
+            <div class="split-bar-track">
+              <div id="split-bar-balcao" class="split-bar-balcao" style="width: 100%"></div>
+              <div id="split-bar-encomenda" class="split-bar-encomenda" style="width: 0%"></div>
+            </div>
+            <div class="split-labels">
+              <span id="lbl-balcao-stat">Balcão: 0 un (0%)</span>
+              <span id="lbl-encomenda-stat">Encomenda: 0 un (0%)</span>
+            </div>
+          </div>
+
+          <!-- Ranking e Tendência por Produto -->
+          <div class="stat-card">
+            <div class="stat-card-header">
+              <h3 class="stat-card-title">Ranking, Frequência e Tendência</h3>
+              <span class="stat-card-hint">No mês</span>
+            </div>
+            <div id="est-ranking-lista" class="stat-list"></div>
+          </div>
         </div>
+      </section>
+
+      <!-- ABA 4: ASSISTENTE IA (GEMINI) -->
+      <section id="tab-ia" class="tab-panel" aria-labelledby="nav-ia">
+        <div class="ia-status-card">
+          <div class="ia-status-left">
+            <span id="ia-status-dot" class="status-dot"></span>
+            <div>
+              <strong id="ia-status-titulo" class="ia-status-titulo">Conectando ao Gemini...</strong>
+              <p id="ia-status-sub" class="ia-status-sub">Modelo Gemini Flash</p>
+            </div>
+          </div>
+          <button id="btn-ia-foto" type="button" class="btn btn-secondary btn-compact">
+            📷 Ler Foto
+          </button>
+        </div>
+
+        <div class="ia-sugestoes">
+          <button type="button" class="chip" data-ia-prompt="Quanto pesa 1.000 pães de 80g no total?">
+            Cálculo: 1000 pães de 80g
+          </button>
+          <button type="button" class="chip" data-ia-prompt="Faz um resumo rápido do que já saiu hoje">
+            Resumo de hoje
+          </button>
+          <button type="button" class="chip" data-ia-prompt="Lança 2 telas de 24 de pão doce">
+            Lançar 2 telas Pão Doce
+          </button>
+        </div>
+
+        <div id="ia-chat-log" class="ia-chat-log" aria-live="polite">
+          <div class="chat-bubble chat-ai">
+            <p>Olá! Estou conectada ao <strong>Gemini</strong> pronta para ajudar no turno.</p>
+            <p class="chat-hint">Você pode pedir cálculos rápidos, mandar lançar ou remover itens de hoje (sempre com botão <strong>Desfazer</strong>) ou enviar uma <strong>foto da folha impressa</strong>.</p>
+          </div>
+        </div>
+
+        <form id="form-ia-chat" class="ia-input-bar">
+          <input
+            id="input-ia-msg"
+            type="text"
+            class="text-input"
+            placeholder="Pergunte ou dê um comando (ex.: lança 10 sonho G)..."
+            autocomplete="off"
+          />
+          <button id="btn-ia-enviar" type="submit" class="btn btn-primary btn-compact">
+            Enviar
+          </button>
+        </form>
       </section>
     </main>
 
-    <!-- Barra Inferior Fixa (3 Abas) -->
-    <nav class="bottom-nav" aria-label="Navegação principal">
+    <!-- Barra Inferior Fixa (4 Abas) -->
+    <nav class="bottom-nav bottom-nav-4" aria-label="Navegação principal">
       <button id="nav-producao" type="button" class="nav-btn active" data-tab="producao">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 12a8 8 0 0 1 16 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3Z" />
@@ -145,12 +301,21 @@
 
       <button id="nav-resumo" type="button" class="nav-btn" data-tab="resumo">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="4" y="3" width="16" height="18" rx="2" />
-          <path d="M8 8h8" />
-          <path d="M8 12h8" />
-          <path d="M8 16h5" />
+          <path d="M4 19V5" />
+          <path d="M4 19h16" />
+          <path d="M8 15v-4" />
+          <path d="M13 15V8" />
+          <path d="M18 15v-6" />
         </svg>
         <span>Resumo</span>
+      </button>
+
+      <button id="nav-ia" type="button" class="nav-btn" data-tab="ia">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l2.2 5.3L19.5 10l-5.3 2.2L12 17.5l-2.2-5.3L4.5 10l5.3-1.7L12 3z" />
+          <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z" />
+        </svg>
+        <span>IA</span>
       </button>
     </nav>
   </div>
@@ -188,7 +353,7 @@
     </div>
   </div>
 
-  <!-- MODAL 2: LANÇAR / EDITAR FORNADA -->
+  <!-- MODAL 2: LANÇAR / EDITAR FORNADA (RÁPIDO E COMPACTO) -->
   <div id="modal-fornada" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fornada-produto-nome">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -202,7 +367,7 @@
       <div class="modal-body">
         <div id="banner-edicao-fornada" class="edit-banner hidden">
           <span>Editando fornada selecionada</span>
-          <button id="btn-cancelar-edicao-fornada" type="button" class="link-btn">Cancelar edição</button>
+          <button id="btn-cancelar-edicao-fornada" type="button" class="link-btn">Cancelar</button>
         </div>
 
         <!-- Alternador Por Telas vs Unidade Direta -->
@@ -217,7 +382,7 @@
             <label class="field-label" for="input-qtd-telas">Qtd. de Telas</label>
             <div class="stepper">
               <button type="button" class="stepper-btn" data-step-target="input-qtd-telas" data-step="-1">−</button>
-              <input id="input-qtd-telas" type="number" inputmode="numeric" min="0" value="1" class="stepper-input" />
+              <input id="input-qtd-telas" type="number" inputmode="numeric" min="0" value="1" class="stepper-input auto-select" />
               <button type="button" class="stepper-btn" data-step-target="input-qtd-telas" data-step="1">+</button>
             </div>
             <div class="quick-chips">
@@ -236,20 +401,28 @@
               type="number"
               inputmode="numeric"
               min="1"
-              placeholder="Ex.: 24"
-              class="text-input text-input-lg"
+              placeholder="Toque num atalho abaixo ou digite"
+              class="text-input text-input-lg auto-select"
             />
-            <label class="checkbox-card">
+            <div class="quick-chips">
+              <button type="button" class="quick-chip" data-set-un-tela="12">12</button>
+              <button type="button" class="quick-chip" data-set-un-tela="15">15</button>
+              <button type="button" class="quick-chip" data-set-un-tela="20">20</button>
+              <button type="button" class="quick-chip" data-set-un-tela="24">24</button>
+              <button type="button" class="quick-chip" data-set-un-tela="30">30</button>
+              <button type="button" class="quick-chip" data-set-un-tela="36">36</button>
+            </div>
+            <label class="checkbox-card compact-check">
               <input id="chk-salvar-padrao" type="checkbox" />
               <span>Salvar como padrão deste produto</span>
             </label>
           </div>
 
-          <div class="field-group">
-            <label class="field-label" for="input-soltos">+ Soltos (opcional)</label>
-            <div class="stepper">
+          <div class="soltos-row">
+            <label class="field-label" for="input-soltos">+ Soltos</label>
+            <div class="stepper stepper-sm">
               <button type="button" class="stepper-btn" data-step-target="input-soltos" data-step="-1">−</button>
-              <input id="input-soltos" type="number" inputmode="numeric" min="0" value="0" class="stepper-input" />
+              <input id="input-soltos" type="number" inputmode="numeric" min="0" value="0" class="stepper-input auto-select" />
               <button type="button" class="stepper-btn" data-step-target="input-soltos" data-step="1">+</button>
             </div>
           </div>
@@ -261,7 +434,7 @@
             <label class="field-label" for="input-un-direta">Quantidade de Unidades</label>
             <div class="stepper">
               <button type="button" class="stepper-btn" data-step-target="input-un-direta" data-step="-1">−</button>
-              <input id="input-un-direta" type="number" inputmode="numeric" min="0" value="0" class="stepper-input" />
+              <input id="input-un-direta" type="number" inputmode="numeric" min="0" value="0" class="stepper-input auto-select" />
               <button type="button" class="stepper-btn" data-step-target="input-un-direta" data-step="1">+</button>
             </div>
             <div class="quick-chips">
@@ -274,7 +447,7 @@
           </div>
         </div>
 
-        <!-- Preview em tempo real -->
+        <!-- Preview + Botão Confirmar -->
         <div class="preview-box" aria-live="polite">
           <div id="preview-formula" class="preview-formula">Informe a quantidade</div>
           <div id="preview-total" class="preview-total">0 unidades</div>
@@ -285,11 +458,20 @@
           Somar Fornada
         </button>
 
-        <!-- Histórico de Fornadas do Dia para este Produto -->
+        <!-- Ações rápidas de Zerar / Remover -->
+        <div class="modal-danger-row">
+          <button id="btn-zerar-produto" type="button" class="btn-danger-ghost flex-1 hidden">
+            Zerar hoje
+          </button>
+          <button id="btn-remover-do-dia" type="button" class="btn-danger-ghost flex-1">
+            🗑 Remover da lista de hoje
+          </button>
+        </div>
+
+        <!-- Histórico de Fornadas -->
         <div id="secao-historico-fornadas" class="historico-box hidden">
           <div class="historico-header">
             <h3 class="historico-title">Fornadas de hoje</h3>
-            <button id="btn-zerar-produto" type="button" class="btn-danger-ghost">Zerar dia</button>
           </div>
           <div id="lista-historico-fornadas" class="historico-list"></div>
         </div>
@@ -335,12 +517,12 @@
             inputmode="numeric"
             min="1"
             max="5000"
-            class="text-input text-input-lg"
+            class="text-input text-input-lg auto-select"
             placeholder="Deixe vazio se variar"
           />
         </div>
 
-        <label class="checkbox-card">
+        <label class="checkbox-card compact-check">
           <input id="prod-ativo" type="checkbox" checked />
           <span>Produto ativo no catálogo</span>
         </label>
@@ -348,12 +530,41 @@
         <button type="submit" class="btn btn-primary btn-block btn-lg">
           Salvar Produto
         </button>
+
+        <button id="btn-excluir-produto-catalogo" type="button" class="btn-danger-ghost btn-block hidden">
+          🗑 Excluir Produto do Catálogo
+        </button>
       </form>
     </div>
   </div>
 
-  <!-- Toast de Feedback -->
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <!-- MODAL 4: REVISÃO DE FOTO LIDA PELA IA (1 TOQUE) -->
+  <div id="modal-foto-ia" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-foto-ia">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <div>
+          <h2 id="titulo-foto-ia" class="modal-title">Leitura da Foto (IA)</h2>
+          <p id="subtitulo-foto-ia" class="modal-subtitle">Confira e corrija em 1 toque</p>
+        </div>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-foto-ia" aria-label="Fechar">✕</button>
+      </div>
+
+      <div id="lista-foto-ia" class="seletor-list"></div>
+
+      <div class="modal-footer">
+        <span id="contador-foto-ia" class="footer-counter">0 itens</span>
+        <button id="btn-aplicar-foto-ia" type="button" class="btn btn-primary">
+          Aplicar Hoje
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast de Feedback com botão Desfazer -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toast-msg"></span>
+    <button id="toast-undo-btn" type="button" class="toast-undo hidden">Desfazer</button>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>
