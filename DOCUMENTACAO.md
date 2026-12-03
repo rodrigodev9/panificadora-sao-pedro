@@ -31,7 +31,7 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 .venv/bin/python src/app.py
 ```
 - **Acesso local:** `http://localhost:8000`
-- **Acesso no celular (mesma rede Wi-Fi):** `http://<IP-DO-COMPUTADOR>:8000`
+- **Acesso no celular (mesma rede Wi-Fi):** `http://192.168.1.68:8000` (ou o IP local atual da máquina)
 
 ---
 
@@ -44,7 +44,7 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
   - **Por Telas:** `qtd_telas × unidades_por_tela` (puxando o padrão salvo no cadastro ou definindo na hora, com opção de **salvar como novo padrão** + campo opcional para **`+ soltos`** e preview em tempo real).
   - **Unidade Direta:** lançamento rápido direto em unidades com botões de incremento.
 - **Soma automática de fornadas:** novas fornadas lançadas no mesmo dia somam automaticamente ao total já registrado do item, mantendo opção de **editar**, **excluir** ou **zerar** em caso de erro.
-- **Catálogo e Resumo:** busca, filtro por categoria, edição rápida de `modo_padrao`, `unidades_por_tela` fixas, cadastro de novos produtos e aba **Resumo** consolidada (unidades e telas por produto) com botão **"Copiar Resumo em Texto"**.
+- **Catálogo e Resumo:** busca, filtro por categoria, edição rápida de `modo_padrao`, `unidades_por_tela` fixas, cadastro de novos produtos e aba **Resumo** consolidada (unidades e telas por produto) com botão **"Copiar Resumo"**.
 
 ### Módulo 2 — Encomendas (Cruzando Avulsas + Empresas) *(Etapa 2)*
 - **Talão Avulso:** cadastro manual ou por foto do talão padrão da padaria com:
@@ -73,9 +73,9 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 ## 4. Estrutura Técnica Atual (Etapa 1)
 
 ### Tabelas SQLite (`dados/padaria.db`)
-- **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
-- **`producao_dia_produtos`**: `data` (`AAAA-MM-DD`), `produto_id` (FK), `criado_em` — controla a lista de produtos marcados para o dia.
-- **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em`.
+- **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em` — populada automaticamente com os 59 itens de `dados/catalogo_base.json`.
+- **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`** para consolidar e somar automaticamente as fornadas do mesmo dia.
+- **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico detalhado de cada fornada sincronizado automaticamente com `producao_diaria`.
 
 ### Endpoints REST (`src/app.py`)
 - `GET /` — Interface Web App / PWA (`src/static/index.html`)
@@ -125,7 +125,7 @@ Projeto Padaria/
 ├── .gitignore                       # Bloqueia referencias/, .env, padaria.db, backups/, .venv/ e temporários
 ├── .venv/                           # Ambiente virtual Python (ignorado no Git)
 ├── DOCUMENTACAO.md                  # Documento vivo do projeto
-├── requirements.txt                 # Dependências Python (fastapi, uvicorn)
+├── requirements.txt                 # Dependências Python (fastapi, uvicorn, python-multipart)
 ├── backups/                         # Backups diários rotativos do SQLite (ignorado no Git)
 │   └── padaria_2026-12-03.db
 ├── dados/
@@ -146,6 +146,13 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Versionamento Git + Etapa 1 Consolidada (`producao_diaria`)
+- Repositório Git inicializado na branch `main` com `.gitignore` auditado e primeiro commit base (`chore: estrutura inicial, catalogo base e documentacao viva`).
+- Adicionado `python-multipart` em `requirements.txt` e instalado no `.venv`.
+- Banco SQLite (`dados/padaria.db`) alinhado com a tabela `producao_diaria` (`id`, `data`, `produto_id`, `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at`) e índice único `(data, produto_id)`, sincronizada automaticamente com o histórico de `fornadas`.
+- Validados ponta a ponta todos os fluxos da Etapa 1 (API REST, banco SQLite, backups diários rotativos em `backups/` e interface mobile-first com 3 abas).
+- Commit da Etapa 1: `feat(etapa-1): motor de producao diaria, banco sqlite e interface mobile-first`.
 
 ### 2026-12-03 — Consolidação Final do Escopo + Configuração do `.env` (Gemini API)
 - Consolidado em `DOCUMENTACAO.md` o escopo completo de todos os módulos:

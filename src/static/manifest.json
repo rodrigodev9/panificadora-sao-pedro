@@ -1,0 +1,10 @@
+{
+  "name": "Panificadora São Pedro — Produção",
+  "short_name": "São Pedro",
+  "description": "Controle rápido de produção diária da Panificadora São Pedro",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F6E8D5",
+  "theme_color": "#C58F43",
+  "lang": "pt-BR"
+}

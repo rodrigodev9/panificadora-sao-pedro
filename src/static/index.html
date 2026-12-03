@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#C58F43" />
+  <title>Panificadora São Pedro — Produção</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Cabeçalho fixo -->
+    <header class="app-header">
+      <div class="brand-row">
+        <div>
+          <h1 class="brand-title">Panificadora São Pedro</h1>
+          <p class="brand-subtitle">Controle de Produção Diária</p>
+        </div>
+        <button id="btn-hoje" type="button" class="btn-hoje hidden" title="Voltar para hoje">Hoje</button>
+      </div>
+
+      <!-- Barra de Data (visível nas abas Produção e Resumo) -->
+      <div id="date-bar" class="date-bar">
+        <button id="btn-prev-day" type="button" class="icon-btn" aria-label="Dia anterior">‹</button>
+        <label class="date-display" for="input-data">
+          <span id="label-data-texto" class="date-display-text">Hoje</span>
+          <input id="input-data" type="date" class="date-input-native" aria-label="Selecionar data" />
+        </label>
+        <button id="btn-next-day" type="button" class="icon-btn" aria-label="Próximo dia">›</button>
+      </div>
+    </header>
+
+    <!-- Conteúdo Principal -->
+    <main class="app-main">
+      <!-- ABA 1: PRODUÇÃO -->
+      <section id="tab-producao" class="tab-panel active" aria-labelledby="nav-producao">
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <span class="kpi-label">Unidades</span>
+            <strong id="kpi-unidades" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Telas</span>
+            <strong id="kpi-telas" class="kpi-value">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Itens Hoje</span>
+            <strong id="kpi-itens" class="kpi-value">0/0</strong>
+          </div>
+        </div>
+
+        <button id="btn-abrir-seletor" type="button" class="btn btn-primary btn-block btn-lg">
+          + Selecionar Produtos do Dia
+        </button>
+
+        <div id="lista-producao" class="card-list" aria-live="polite"></div>
+      </section>
+
+      <!-- ABA 2: CATÁLOGO -->
+      <section id="tab-catalogo" class="tab-panel" aria-labelledby="nav-catalogo">
+        <div class="catalogo-top">
+          <div class="search-row">
+            <input
+              id="input-busca-catalogo"
+              type="search"
+              class="text-input"
+              placeholder="Buscar produto no catálogo..."
+              autocomplete="off"
+            />
+            <button id="btn-novo-produto" type="button" class="btn btn-primary btn-compact">
+              + Novo
+            </button>
+          </div>
+
+          <div id="chips-cat-catalogo" class="chips-scroll" role="tablist" aria-label="Categorias"></div>
+
+          <label class="toggle-inline">
+            <input id="chk-inativos" type="checkbox" />
+            <span>Mostrar produtos inativos</span>
+          </label>
+        </div>
+
+        <div id="lista-catalogo" class="card-list"></div>
+      </section>
+
+      <!-- ABA 3: RESUMO -->
+      <section id="tab-resumo" class="tab-panel" aria-labelledby="nav-resumo">
+        <div class="resumo-header-card">
+          <div class="resumo-meta">
+            <span id="resumo-data-titulo" class="resumo-data-titulo">—</span>
+            <span id="resumo-dia-semana" class="resumo-dia-semana">—</span>
+          </div>
+          <div class="resumo-totais-grid">
+            <div class="resumo-total-box">
+              <span class="kpi-label">Total Unidades</span>
+              <strong id="resumo-total-unidades" class="kpi-value">0</strong>
+            </div>
+            <div class="resumo-total-box">
+              <span class="kpi-label">Total Telas</span>
+              <strong id="resumo-total-telas" class="kpi-value">0</strong>
+            </div>
+            <div class="resumo-total-box">
+              <span class="kpi-label">Produtos</span>
+              <strong id="resumo-total-itens" class="kpi-value">0</strong>
+            </div>
+          </div>
+        </div>
+
+        <button id="btn-copiar-resumo" type="button" class="btn btn-primary btn-block btn-lg">
+          Copiar Resumo
+        </button>
+
+        <div id="lista-resumo" class="card-list"></div>
+
+        <div class="resumo-texto-box">
+          <div class="resumo-texto-header">Prévia do texto para envio</div>
+          <pre id="resumo-texto-preview" class="resumo-texto-pre"></pre>
+        </div>
+      </section>
+    </main>
+
+    <!-- Barra Inferior Fixa (3 Abas) -->
+    <nav class="bottom-nav" aria-label="Navegação principal">
+      <button id="nav-producao" type="button" class="nav-btn active" data-tab="producao">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 12a8 8 0 0 1 16 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3Z" />
+          <path d="M8 12v-2" />
+          <path d="M12 12V9" />
+          <path d="M16 12v-2" />
+          <path d="M3 19h18" />
+        </svg>
+        <span>Produção</span>
+      </button>
+
+      <button id="nav-catalogo" type="button" class="nav-btn" data-tab="catalogo">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 6h16" />
+          <path d="M4 12h16" />
+          <path d="M4 18h10" />
+          <circle cx="18" cy="18" r="2" />
+        </svg>
+        <span>Catálogo</span>
+      </button>
+
+      <button id="nav-resumo" type="button" class="nav-btn" data-tab="resumo">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="3" width="16" height="18" rx="2" />
+          <path d="M8 8h8" />
+          <path d="M8 12h8" />
+          <path d="M8 16h5" />
+        </svg>
+        <span>Resumo</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- MODAL 1: SELECIONAR PRODUTOS DO DIA -->
+  <div id="modal-seletor" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-seletor">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <div>
+          <h2 id="titulo-seletor" class="modal-title">Produtos do Dia</h2>
+          <p id="subtitulo-seletor" class="modal-subtitle">Toque para marcar ou desmarcar</p>
+        </div>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-seletor" aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="modal-sticky-filters">
+        <input
+          id="input-busca-seletor"
+          type="search"
+          class="text-input"
+          placeholder="Filtrar produto..."
+          autocomplete="off"
+        />
+        <div id="chips-cat-seletor" class="chips-scroll"></div>
+      </div>
+
+      <div id="lista-seletor" class="seletor-list"></div>
+
+      <div class="modal-footer">
+        <span id="contador-selecionados" class="footer-counter">0 selecionados</span>
+        <button type="button" class="btn btn-primary" data-close-modal="modal-seletor">
+          Concluir
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: LANÇAR / EDITAR FORNADA -->
+  <div id="modal-fornada" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fornada-produto-nome">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 id="fornada-produto-nome" class="modal-title">Produto</h2>
+          <p id="fornada-acumulado" class="modal-subtitle">Acumulado hoje: 0 un</p>
+        </div>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-fornada" aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div id="banner-edicao-fornada" class="edit-banner hidden">
+          <span>Editando fornada selecionada</span>
+          <button id="btn-cancelar-edicao-fornada" type="button" class="link-btn">Cancelar edição</button>
+        </div>
+
+        <!-- Alternador Por Telas vs Unidade Direta -->
+        <div class="segmented" role="tablist" aria-label="Modo de lançamento">
+          <button id="seg-tela" type="button" class="seg-btn active" data-modo="tela">Por Telas</button>
+          <button id="seg-unidade" type="button" class="seg-btn" data-modo="unidade">Unidade Direta</button>
+        </div>
+
+        <!-- Campos Modo Telas -->
+        <div id="pane-tela" class="modo-pane">
+          <div class="field-group">
+            <label class="field-label" for="input-qtd-telas">Qtd. de Telas</label>
+            <div class="stepper">
+              <button type="button" class="stepper-btn" data-step-target="input-qtd-telas" data-step="-1">−</button>
+              <input id="input-qtd-telas" type="number" inputmode="numeric" min="0" value="1" class="stepper-input" />
+              <button type="button" class="stepper-btn" data-step-target="input-qtd-telas" data-step="1">+</button>
+            </div>
+            <div class="quick-chips">
+              <button type="button" class="quick-chip" data-set-target="input-qtd-telas" data-value="1">1</button>
+              <button type="button" class="quick-chip" data-set-target="input-qtd-telas" data-value="2">2</button>
+              <button type="button" class="quick-chip" data-set-target="input-qtd-telas" data-value="3">3</button>
+              <button type="button" class="quick-chip" data-set-target="input-qtd-telas" data-value="4">4</button>
+              <button type="button" class="quick-chip" data-set-target="input-qtd-telas" data-value="5">5</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="input-un-por-tela">Unidades por Tela</label>
+            <input
+              id="input-un-por-tela"
+              type="number"
+              inputmode="numeric"
+              min="1"
+              placeholder="Ex.: 24"
+              class="text-input text-input-lg"
+            />
+            <label class="checkbox-card">
+              <input id="chk-salvar-padrao" type="checkbox" />
+              <span>Salvar como padrão deste produto</span>
+            </label>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="input-soltos">+ Soltos (opcional)</label>
+            <div class="stepper">
+              <button type="button" class="stepper-btn" data-step-target="input-soltos" data-step="-1">−</button>
+              <input id="input-soltos" type="number" inputmode="numeric" min="0" value="0" class="stepper-input" />
+              <button type="button" class="stepper-btn" data-step-target="input-soltos" data-step="1">+</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Campos Modo Unidade Direta -->
+        <div id="pane-unidade" class="modo-pane hidden">
+          <div class="field-group">
+            <label class="field-label" for="input-un-direta">Quantidade de Unidades</label>
+            <div class="stepper">
+              <button type="button" class="stepper-btn" data-step-target="input-un-direta" data-step="-1">−</button>
+              <input id="input-un-direta" type="number" inputmode="numeric" min="0" value="0" class="stepper-input" />
+              <button type="button" class="stepper-btn" data-step-target="input-un-direta" data-step="1">+</button>
+            </div>
+            <div class="quick-chips">
+              <button type="button" class="quick-chip" data-add-target="input-un-direta" data-add="1">+1</button>
+              <button type="button" class="quick-chip" data-add-target="input-un-direta" data-add="5">+5</button>
+              <button type="button" class="quick-chip" data-add-target="input-un-direta" data-add="10">+10</button>
+              <button type="button" class="quick-chip" data-add-target="input-un-direta" data-add="20">+20</button>
+              <button type="button" class="quick-chip" data-add-target="input-un-direta" data-add="50">+50</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Preview em tempo real -->
+        <div class="preview-box" aria-live="polite">
+          <div id="preview-formula" class="preview-formula">Informe a quantidade</div>
+          <div id="preview-total" class="preview-total">0 unidades</div>
+          <div id="preview-novo-dia" class="preview-sub"></div>
+        </div>
+
+        <button id="btn-confirmar-fornada" type="button" class="btn btn-primary btn-block btn-lg">
+          Somar Fornada
+        </button>
+
+        <!-- Histórico de Fornadas do Dia para este Produto -->
+        <div id="secao-historico-fornadas" class="historico-box hidden">
+          <div class="historico-header">
+            <h3 class="historico-title">Fornadas de hoje</h3>
+            <button id="btn-zerar-produto" type="button" class="btn-danger-ghost">Zerar dia</button>
+          </div>
+          <div id="lista-historico-fornadas" class="historico-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: EDITAR / CADASTRAR PRODUTO NO CATÁLOGO -->
+  <div id="modal-produto" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-produto">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="titulo-modal-produto" class="modal-title">Editar Produto</h2>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-produto" aria-label="Fechar">✕</button>
+      </div>
+
+      <form id="form-produto" class="modal-body">
+        <input id="prod-id" type="hidden" />
+
+        <div class="field-group">
+          <label class="field-label" for="prod-nome">Nome do Produto</label>
+          <input id="prod-nome" type="text" required maxlength="120" class="text-input text-input-lg" placeholder="Ex.: Pão Doce" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="prod-categoria">Categoria</label>
+          <input id="prod-categoria" type="text" list="datalist-categorias" required maxlength="80" class="text-input text-input-lg" placeholder="Escolha ou digite a categoria" />
+          <datalist id="datalist-categorias"></datalist>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Modo Padrão de Lançamento</span>
+          <div class="segmented">
+            <button id="prod-modo-tela" type="button" class="seg-btn" data-prod-modo="tela">Por Telas</button>
+            <button id="prod-modo-unidade" type="button" class="seg-btn active" data-prod-modo="unidade">Unidade Direta</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="prod-un-tela">Unidades por Tela (fixo, opcional)</label>
+          <input
+            id="prod-un-tela"
+            type="number"
+            inputmode="numeric"
+            min="1"
+            max="5000"
+            class="text-input text-input-lg"
+            placeholder="Deixe vazio se variar"
+          />
+        </div>
+
+        <label class="checkbox-card">
+          <input id="prod-ativo" type="checkbox" checked />
+          <span>Produto ativo no catálogo</span>
+        </label>
+
+        <button type="submit" class="btn btn-primary btn-block btn-lg">
+          Salvar Produto
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast de Feedback -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
