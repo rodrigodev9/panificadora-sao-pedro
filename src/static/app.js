@@ -15,6 +15,7 @@
   const state = {
     tab: "producao",
     resumoView: "dia", // "dia" | "estatisticas"
+    iaView: "chat",    // "chat" | "config"
     dataSelecionada: hojeLocalISO(),
     mesEstatisticas: hojeLocalISO().slice(0, 7),
     catalogo: [],
@@ -46,6 +47,11 @@
     // IA
     iaHistorico: [],
     iaEnviando: false,
+    iaConfig: {
+      nome: "Bruna",
+      papel: "Dona da Panificadora São Pedro",
+      personalidade: "",
+    },
     itensFotoLidos: [],
   };
 
@@ -203,24 +209,113 @@
     }
   }
 
+  function aplicarConfigIANaInterface(cfg, modeloTexto = "") {
+    if (!cfg) return;
+    state.iaConfig = cfg;
+    const nome = cfg.nome || "Bruna";
+    const papel = cfg.papel || "Dona da Panificadora São Pedro";
+
+    document.getElementById("nav-ia-label").textContent = nome;
+    document.getElementById("input-ia-msg").placeholder = `Fale com ${nome} (ex.: lança 10 sonho G)...`;
+
+    const saudacao = document.getElementById("ia-saudacao-texto");
+    if (saudacao) {
+      saudacao.innerHTML = papel
+        ? `Oi! Eu sou <strong>${escapeHtml(nome)}</strong>, ${escapeHtml(papel)}.`
+        : `Oi! Eu sou <strong>${escapeHtml(nome)}</strong>.`;
+    }
+
+    document.getElementById("ia-cfg-nome").value = nome;
+    document.getElementById("ia-cfg-papel").value = papel;
+    document.getElementById("ia-cfg-personalidade").value = cfg.personalidade || "";
+
+    if (modeloTexto) {
+      const sub = document.getElementById("ia-status-sub");
+      sub.textContent = papel ? `${papel} • ${modeloTexto}` : modeloTexto;
+    }
+  }
+
+  async function carregarConfigIA() {
+    try {
+      const cfg = await apiFetch("/api/ia/config");
+      aplicarConfigIANaInterface(cfg);
+    } catch (_) {
+      // mantém estado local se falhar
+    }
+  }
+
   async function carregarStatusIA() {
     const dot = document.getElementById("ia-status-dot");
     const titulo = document.getElementById("ia-status-titulo");
     const sub = document.getElementById("ia-status-sub");
     try {
       const st = await apiFetch("/api/ia/status");
+      if (st.config) {
+        aplicarConfigIANaInterface(st.config);
+      }
+      const nome = state.iaConfig.nome || "Bruna";
+      const papel = state.iaConfig.papel || "";
       dot.className = "status-dot " + (st.conectado ? "online" : "offline");
       if (st.conectado) {
-        titulo.textContent = "Conectado ao Gemini";
-        sub.textContent = `Pronto • ${st.modelo}`;
+        titulo.textContent = `${nome} • Conectada`;
+        sub.textContent = papel ? `${papel} • ${st.modelo}` : `Pronta • ${st.modelo}`;
       } else {
-        titulo.textContent = "Gemini não configurado";
+        titulo.textContent = `${nome} • Gemini não configurado`;
         sub.textContent = "Verifique GEMINI_API_KEY no arquivo .env";
       }
     } catch (_) {
       dot.className = "status-dot offline";
       titulo.textContent = "Sem conexão com o servidor";
       sub.textContent = "Verifique se o backend está rodando";
+    }
+  }
+
+  async function mudarSubtabIA(view) {
+    state.iaView = view;
+    document.getElementById("subtab-ia-chat").classList.toggle("active", view === "chat");
+    document.getElementById("subtab-ia-config").classList.toggle("active", view === "config");
+    document.getElementById("view-ia-chat").classList.toggle("hidden", view !== "chat");
+    document.getElementById("view-ia-config").classList.toggle("hidden", view !== "config");
+    if (view === "config") {
+      await carregarConfigIA();
+    } else {
+      await carregarStatusIA();
+    }
+  }
+
+  async function salvarConfigIA(event) {
+    event.preventDefault();
+    const nome = document.getElementById("ia-cfg-nome").value.trim();
+    const papel = document.getElementById("ia-cfg-papel").value.trim();
+    const personalidade = document.getElementById("ia-cfg-personalidade").value.trim();
+
+    if (!nome) {
+      showToast("Informe o nome da IA.", "error");
+      return;
+    }
+
+    try {
+      const cfg = await apiFetch("/api/ia/config", {
+        method: "PUT",
+        body: JSON.stringify({ nome, papel, personalidade }),
+      });
+      aplicarConfigIANaInterface(cfg);
+      state.iaHistorico = [];
+      showToast(`Personalidade de ${cfg.nome} salva!`, "success");
+      await mudarSubtabIA("chat");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function restaurarConfigIAPadrao() {
+    try {
+      const cfg = await apiFetch("/api/ia/config/restaurar", { method: "POST" });
+      aplicarConfigIANaInterface(cfg);
+      state.iaHistorico = [];
+      showToast("Personalidade padrão da Bruna restaurada!", "success");
+    } catch (err) {
+      showToast(err.message, "error");
     }
   }
 
@@ -1708,7 +1803,12 @@
       atualizarCabecalhoData();
     });
 
-    // Aba IA
+    // Aba IA (sub-abas Conversa / Personalizar + Chat)
+    document.querySelectorAll("[data-ia-view]").forEach((btn) => {
+      btn.addEventListener("click", () => mudarSubtabIA(btn.dataset.iaView));
+    });
+    document.getElementById("form-ia-config").addEventListener("submit", salvarConfigIA);
+    document.getElementById("btn-restaurar-ia-config").addEventListener("click", restaurarConfigIAPadrao);
     document.querySelectorAll("[data-ia-prompt]").forEach((btn) => {
       btn.addEventListener("click", () => enviarMensagemIA(btn.dataset.iaPrompt));
     });
@@ -1741,7 +1841,7 @@
     registrarEventos();
     atualizarCabecalhoData();
     try {
-      await Promise.all([carregarCatalogo(), carregarProducao()]);
+      await Promise.all([carregarCatalogo(), carregarProducao(), carregarConfigIA()]);
     } catch (err) {
       showToast(err.message || "Falha ao carregar dados iniciais.", "error");
     }

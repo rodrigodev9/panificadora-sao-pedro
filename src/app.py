@@ -53,6 +53,18 @@ MESES_PT = [
     "Dezembro",
 ]
 
+# Personalidade padrão da IA (Bruna — Dona da Panificadora São Pedro)
+IA_CONFIG_PADRAO = {
+    "nome": "Bruna",
+    "papel": "Dona da Panificadora São Pedro",
+    "personalidade": (
+        "Você é a Bruna, dona da Panificadora São Pedro. "
+        "Fale com carinho, firmeza e praticidade de quem conhece o dia a dia da padaria de perto. "
+        "Seja direta, acolhedora e objetiva nas respostas durante o turno, comemorando quando a produção "
+        "rende bem e ajudando rápido nos cálculos e lançamentos sem enrolação."
+    ),
+}
+
 # Pilha em memória para desfazer ações rápidas (exclusões e comandos de IA)
 UNDO_STORE: dict[str, dict[str, Any]] = {}
 MAX_UNDO_ITENS = 60
@@ -190,6 +202,14 @@ def inicializar_banco() -> None:
                 FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS config_ia (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                nome TEXT NOT NULL,
+                papel TEXT NOT NULL,
+                personalidade TEXT NOT NULL,
+                atualizado_em TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_producao_diaria_data
                 ON producao_diaria(data);
 
@@ -204,6 +224,19 @@ def inicializar_banco() -> None:
         }
         if "foto_url" not in colunas_prod:
             conn.execute("ALTER TABLE produtos ADD COLUMN foto_url TEXT")
+
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO config_ia (id, nome, papel, personalidade, atualizado_em)
+            VALUES (1, ?, ?, ?, ?)
+            """,
+            (
+                IA_CONFIG_PADRAO["nome"],
+                IA_CONFIG_PADRAO["papel"],
+                IA_CONFIG_PADRAO["personalidade"],
+                agora_iso(),
+            ),
+        )
 
         total_existente = conn.execute("SELECT COUNT(*) FROM produtos").fetchone()[0]
         if total_existente == 0 and CATALOGO_JSON_PATH.exists():
@@ -474,6 +507,12 @@ class ChatIARequest(BaseModel):
     mensagem: str = Field(..., min_length=1, max_length=2000)
     data: str = Field(default_factory=hoje_iso)
     historico: list[dict[str, str]] = Field(default_factory=list)
+
+
+class ConfigIAUpdate(BaseModel):
+    nome: str = Field(..., min_length=1, max_length=60)
+    papel: str = Field(default="", max_length=120)
+    personalidade: str = Field(default="", max_length=4000)
 
 
 class ItemFotoConfirmado(BaseModel):
@@ -1509,9 +1548,102 @@ def listar_backups():
 # Rotas — Camada de IA (Gemini API)
 # ---------------------------------------------------------------------------
 
+def carregar_config_ia(conn: sqlite3.Connection) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM config_ia WHERE id = 1").fetchone()
+    if not row:
+        return {
+            **IA_CONFIG_PADRAO,
+            "atualizado_em": agora_iso(),
+        }
+    return {
+        "nome": row["nome"],
+        "papel": row["papel"],
+        "personalidade": row["personalidade"],
+        "atualizado_em": row["atualizado_em"],
+    }
+
+
 @app.get("/api/ia/status")
 def obter_status_ia():
-    return modulo_ia.status_ia()
+    conn = obter_conexao()
+    try:
+        cfg = carregar_config_ia(conn)
+    finally:
+        conn.close()
+    return {**modulo_ia.status_ia(), "config": cfg}
+
+
+@app.get("/api/ia/config")
+def obter_config_ia():
+    conn = obter_conexao()
+    try:
+        cfg = carregar_config_ia(conn)
+    finally:
+        conn.close()
+    return {**cfg, "padrao": IA_CONFIG_PADRAO}
+
+
+@app.put("/api/ia/config")
+def atualizar_config_ia(payload: ConfigIAUpdate):
+    nome = payload.nome.strip()
+    papel = payload.papel.strip()
+    personalidade = payload.personalidade.strip()
+    if not nome:
+        raise HTTPException(status_code=400, detail="Informe o nome da assistente.")
+
+    conn = obter_conexao()
+    try:
+        agora = agora_iso()
+        conn.execute(
+            """
+            INSERT INTO config_ia (id, nome, papel, personalidade, atualizado_em)
+            VALUES (1, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                nome = excluded.nome,
+                papel = excluded.papel,
+                personalidade = excluded.personalidade,
+                atualizado_em = excluded.atualizado_em
+            """,
+            (nome, papel, personalidade, agora),
+        )
+        conn.commit()
+        cfg = carregar_config_ia(conn)
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {**cfg, "padrao": IA_CONFIG_PADRAO}
+
+
+@app.post("/api/ia/config/restaurar")
+def restaurar_config_ia():
+    conn = obter_conexao()
+    try:
+        agora = agora_iso()
+        conn.execute(
+            """
+            INSERT INTO config_ia (id, nome, papel, personalidade, atualizado_em)
+            VALUES (1, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                nome = excluded.nome,
+                papel = excluded.papel,
+                personalidade = excluded.personalidade,
+                atualizado_em = excluded.atualizado_em
+            """,
+            (
+                IA_CONFIG_PADRAO["nome"],
+                IA_CONFIG_PADRAO["papel"],
+                IA_CONFIG_PADRAO["personalidade"],
+                agora,
+            ),
+        )
+        conn.commit()
+        cfg = carregar_config_ia(conn)
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {**cfg, "padrao": IA_CONFIG_PADRAO}
 
 
 @app.post("/api/ia/chat")
@@ -1524,6 +1656,7 @@ def chat_ia(payload: ChatIARequest):
             for r in conn.execute("SELECT * FROM produtos ORDER BY ordem ASC, nome ASC").fetchall()
         ]
         producao_atual = carregar_producao_dia(conn, payload.data)
+        config_ia = carregar_config_ia(conn)
     finally:
         conn.close()
 
@@ -1534,6 +1667,7 @@ def chat_ia(payload: ChatIARequest):
             catalogo=catalogo,
             producao_dia=producao_atual,
             historico=payload.historico,
+            config_ia=config_ia,
         )
     except Exception as exc:
         raise HTTPException(

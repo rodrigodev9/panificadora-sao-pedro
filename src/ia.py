@@ -99,10 +99,16 @@ def conversar_com_ia(
     catalogo: list[dict[str, Any]],
     producao_dia: dict[str, Any],
     historico: Optional[list[dict[str, str]]] = None,
+    config_ia: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Processa perguntas, cálculos rápidos e comandos operacionais via Gemini."""
     client = _criar_cliente()
     from google.genai import types
+
+    cfg = config_ia or {}
+    nome_ia = str(cfg.get("nome") or "Bruna").strip()
+    papel_ia = str(cfg.get("papel") or "Dona da Panificadora São Pedro").strip()
+    texto_personalidade = str(cfg.get("personalidade") or "").strip()
 
     catalogo_resumido = [
         {
@@ -131,15 +137,22 @@ def conversar_com_ia(
     if historico:
         ultimas = historico[-6:]
         linhas = [
-            f"- {'Usuário' if m.get('role') == 'user' else 'IA'}: {m.get('text', '')}"
+            f"- {'Usuário' if m.get('role') == 'user' else nome_ia}: {m.get('text', '')}"
             for m in ultimas
         ]
         historico_texto = "\nHistórico recente da conversa:\n" + "\n".join(linhas)
 
-    prompt = f"""Você é a assistente operacional da Panificadora São Pedro.
-Responda sempre em português brasileiro, de forma direta, prática e amigável para uso rápido no turno da padaria.
+    bloco_identidade = f"Seu nome é {nome_ia}" + (f" ({papel_ia})." if papel_ia else ".")
+    bloco_personalidade = (
+        f"\nPERSONALIDADE E INSTRUÇÕES PERSONALIZADAS PELO USUÁRIO (SIGA RIGOROSAMENTE O TOM E ESTILO ABAIXO):\n{texto_personalidade}\n"
+        if texto_personalidade
+        else ""
+    )
 
-REGRAS OBRIGATÓRIAS:
+    prompt = f"""{bloco_identidade}
+Você atua na Panificadora São Pedro e responde sempre em português brasileiro.{bloco_personalidade}
+
+REGRAS OPERACIONAIS OBRIGATÓRIAS:
 1. O controle de produção da padaria usa EXCLUSIVAMENTE unidades e telas (zero uso de kg nos lançamentos).
 2. Você PODE fazer cálculos rápidos de peso sob demanda quando o usuário perguntar (ex.: "Quanto pesa 1.000 pães de 80g?"), apenas na resposta textual, sem gravar kg no banco.
 3. Só inclua itens em "acoes" quando o usuário pedir EXPLICITAMENTE para lançar, somar, selecionar, remover ou zerar algo na produção do dia ({data_str}).

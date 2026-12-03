@@ -20,7 +20,7 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 
 ## 2. Arquitetura e Uso
 
-- **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com barra inferior fixa de **4 abas** (**Produção**, **Catálogo**, **Resumo** e **IA**).
+- **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com barra inferior fixa de **4 abas** (**Produção**, **Catálogo**, **Resumo** e **Bruna**).
 - **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:8000`) em `src/app.py` + módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
 - **Banco de Dados:** **SQLite local** em `dados/padaria.db` (modo WAL, chaves estrangeiras ativas), inicializado automaticamente com os **59 produtos** de `dados/catalogo_base.json`.
 - **Backups Rotativos:** Cópias diárias automáticas e seguras (via API `sqlite3.Connection.backup`) em `backups/padaria_AAAA-MM-DD.db`, com retenção rotativa dos últimos **30 dias**.
@@ -64,9 +64,10 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 - **Ranking de saída por produto, frequência no mês e tendência** (*Subindo*, *Estável* ou *Caindo*);
 - **Divisão Balcão vs. Encomenda** no mês.
 
-### Camada de IA — Gemini API *(Implementado na aba IA)*
+### Camada de IA — Bruna / Gemini API *(Implementado na aba Bruna)*
+- **Personalidade configurável (`Conversa | Personalizar`):** a assistente se chama **Bruna** (*Dona da Panificadora São Pedro*) e possui uma sub-aba **Personalizar** com campos de **Nome**, **Cargo/Papel** e um **Texto de Personalização** livre salvo na tabela `config_ia` do SQLite (com botão **Restaurar Padrão da Bruna**), aplicado imediatamente no prompt do Gemini.
 - **Stack:** SDK oficial `google-genai`, `python-dotenv` (`GEMINI_API_KEY` no `.env`) e `Pillow` (`PIL.Image` com correção EXIF), utilizando **`gemini-3.5-flash-lite`** (com fallback automático para `gemini-3.5-flash` / `gemini-2.5-flash-lite`, configurável via `GEMINI_MODEL` no `.env`).
-- **Chat conversacional na aba IA:** status de conexão em tempo real, atalhos rápidos, perguntas sobre a produção do dia e **cálculos rápidos sob demanda** (ex.: converter unidades em peso total a partir do peso unitário informado, sem registrar kg no banco).
+- **Chat conversacional:** status de conexão em tempo real, atalhos rápidos, perguntas sobre a produção do dia e **cálculos rápidos sob demanda** (ex.: converter unidades em peso total a partir do peso unitário informado, sem registrar kg no banco).
 - **Comandos operacionais com Desfazer:** lançar/somar fornadas, selecionar, remover ou zerar itens de hoje por linguagem natural, sempre com botão **`Desfazer`** na resposta e no toast.
 - **Leitura de fotos (`📷 Foto`):** lê fotos da folha `LISTA DE PROD-PADARIA`, mapeia para os 59 produtos do catálogo e abre checklist de revisão/correção em 1 toque antes de aplicar no dia.
 
@@ -78,6 +79,7 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 - **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `foto_url` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
 - **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`**.
 - **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico sincronizado com `producao_diaria`.
+- **`config_ia`**: `id` (PK fixo `1`), `nome`, `papel`, `personalidade`, `atualizado_em` — armazena a identidade e o texto de personalização da IA (**Bruna**, dona da Panificadora São Pedro).
 
 ### Endpoints REST (`src/app.py`)
 - `GET /` | `GET /manifest.json` | `GET /api/health`
@@ -93,8 +95,9 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
   - `GET /api/resumo/{data}`
   - `GET /api/estatisticas?mes=AAAA-MM&data_ref=AAAA-MM-DD`
   - `GET /api/backups`
-- **IA (Gemini):**
+- **IA (Bruna / Gemini):**
   - `GET /api/ia/status`
+  - `GET /api/ia/config` | `PUT /api/ia/config` | `POST /api/ia/config/restaurar`
   - `POST /api/ia/chat`
   - `POST /api/ia/ler-foto`
   - `POST /api/ia/aplicar-foto`
@@ -155,6 +158,11 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Personalidade da IA "Bruna" + Sub-aba Personalizar
+- Adicionada tabela `config_ia` no SQLite iniciando com **Bruna — Dona da Panificadora São Pedro** e personalidade padrão acolhedora e prática.
+- Criados endpoints `GET /api/ia/config`, `PUT /api/ia/config` e `POST /api/ia/config/restaurar`, injetando o texto personalizado diretamente no prompt do Gemini em `src/ia.py`.
+- Adicionado alternador **Conversa | Personalizar** na aba **Bruna** (`index.html`, `styles.css`, `app.js`) permitindo editar livremente nome, cargo/papel e texto de personalização com aplicação imediata no chat.
 
 ### 2026-12-03 — Cadastro e Exibição de Fotos nos Produtos
 - Adicionada coluna `foto_url` (com migração automática segura no SQLite) na tabela `produtos`.

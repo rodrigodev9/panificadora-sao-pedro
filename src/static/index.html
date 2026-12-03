@@ -227,52 +227,106 @@
         </div>
       </section>
 
-      <!-- ABA 4: ASSISTENTE IA (GEMINI) -->
+      <!-- ABA 4: BRUNA (IA GEMINI + PERSONALIZAÇÃO) -->
       <section id="tab-ia" class="tab-panel" aria-labelledby="nav-ia">
-        <div class="ia-status-card">
-          <div class="ia-status-left">
-            <span id="ia-status-dot" class="status-dot"></span>
-            <div>
-              <strong id="ia-status-titulo" class="ia-status-titulo">Conectando ao Gemini...</strong>
-              <p id="ia-status-sub" class="ia-status-sub">Modelo Gemini Flash</p>
+        <div class="segmented" role="tablist" aria-label="Visão da IA">
+          <button id="subtab-ia-chat" type="button" class="seg-btn active" data-ia-view="chat">
+            Conversa
+          </button>
+          <button id="subtab-ia-config" type="button" class="seg-btn" data-ia-view="config">
+            Personalizar
+          </button>
+        </div>
+
+        <!-- Sub-visão 1: Conversa -->
+        <div id="view-ia-chat" class="subview-stack">
+          <div class="ia-status-card">
+            <div class="ia-status-left">
+              <span id="ia-status-dot" class="status-dot"></span>
+              <div>
+                <strong id="ia-status-titulo" class="ia-status-titulo">Bruna • Conectando...</strong>
+                <p id="ia-status-sub" class="ia-status-sub">Dona da Panificadora São Pedro</p>
+              </div>
+            </div>
+            <button id="btn-ia-foto" type="button" class="btn btn-secondary btn-compact">
+              📷 Ler Foto
+            </button>
+          </div>
+
+          <div class="ia-sugestoes">
+            <button type="button" class="chip" data-ia-prompt="Quanto pesa 1.000 pães de 80g no total?">
+              Cálculo: 1000 pães de 80g
+            </button>
+            <button type="button" class="chip" data-ia-prompt="Faz um resumo rápido do que já saiu hoje">
+              Resumo de hoje
+            </button>
+            <button type="button" class="chip" data-ia-prompt="Lança 2 telas de 24 de pão doce">
+              Lançar 2 telas Pão Doce
+            </button>
+          </div>
+
+          <div id="ia-chat-log" class="ia-chat-log" aria-live="polite">
+            <div class="chat-bubble chat-ai">
+              <p id="ia-saudacao-texto">Oi! Eu sou a <strong>Bruna</strong>, dona da Panificadora São Pedro.</p>
+              <p class="chat-hint">Me chama pra fazer cálculos rápidos, lançar ou remover itens de hoje (com botão <strong>Desfazer</strong>) ou ler a <strong>foto da folha impressa</strong>.</p>
             </div>
           </div>
-          <button id="btn-ia-foto" type="button" class="btn btn-secondary btn-compact">
-            📷 Ler Foto
-          </button>
+
+          <form id="form-ia-chat" class="ia-input-bar">
+            <input
+              id="input-ia-msg"
+              type="text"
+              class="text-input"
+              placeholder="Fale com a Bruna (ex.: lança 10 sonho G)..."
+              autocomplete="off"
+            />
+            <button id="btn-ia-enviar" type="submit" class="btn btn-primary btn-compact">
+              Enviar
+            </button>
+          </form>
         </div>
 
-        <div class="ia-sugestoes">
-          <button type="button" class="chip" data-ia-prompt="Quanto pesa 1.000 pães de 80g no total?">
-            Cálculo: 1000 pães de 80g
-          </button>
-          <button type="button" class="chip" data-ia-prompt="Faz um resumo rápido do que já saiu hoje">
-            Resumo de hoje
-          </button>
-          <button type="button" class="chip" data-ia-prompt="Lança 2 telas de 24 de pão doce">
-            Lançar 2 telas Pão Doce
-          </button>
-        </div>
+        <!-- Sub-visão 2: Personalização da IA -->
+        <div id="view-ia-config" class="subview-stack hidden">
+          <form id="form-ia-config" class="stat-card">
+            <div class="stat-card-header">
+              <h3 class="stat-card-title">Personalidade da IA</h3>
+              <span class="tag tag-tela">Salvo no banco</span>
+            </div>
 
-        <div id="ia-chat-log" class="ia-chat-log" aria-live="polite">
-          <div class="chat-bubble chat-ai">
-            <p>Olá! Estou conectada ao <strong>Gemini</strong> pronta para ajudar no turno.</p>
-            <p class="chat-hint">Você pode pedir cálculos rápidos, mandar lançar ou remover itens de hoje (sempre com botão <strong>Desfazer</strong>) ou enviar uma <strong>foto da folha impressa</strong>.</p>
-          </div>
-        </div>
+            <div class="field-group">
+              <label class="field-label" for="ia-cfg-nome">Nome da IA</label>
+              <input id="ia-cfg-nome" type="text" required maxlength="60" class="text-input text-input-lg" placeholder="Ex.: Bruna" />
+            </div>
 
-        <form id="form-ia-chat" class="ia-input-bar">
-          <input
-            id="input-ia-msg"
-            type="text"
-            class="text-input"
-            placeholder="Pergunte ou dê um comando (ex.: lança 10 sonho G)..."
-            autocomplete="off"
-          />
-          <button id="btn-ia-enviar" type="submit" class="btn btn-primary btn-compact">
-            Enviar
-          </button>
-        </form>
+            <div class="field-group">
+              <label class="field-label" for="ia-cfg-papel">Cargo / Papel</label>
+              <input id="ia-cfg-papel" type="text" maxlength="120" class="text-input text-input-lg" placeholder="Ex.: Dona da Panificadora São Pedro" />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="ia-cfg-personalidade">Texto de Personalização (jeito de falar, tom e instruções)</label>
+              <textarea
+                id="ia-cfg-personalidade"
+                rows="8"
+                maxlength="4000"
+                class="text-input textarea-input"
+                placeholder="Descreva aqui como a Bruna deve falar, seu estilo, expressões favoritas, prioridades da padaria..."
+              ></textarea>
+              <span class="stat-card-hint">
+                Tudo o que você salvar aqui passa a valer automaticamente na próxima mensagem da conversa.
+              </span>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block btn-lg">
+              Salvar Personalização
+            </button>
+
+            <button id="btn-restaurar-ia-config" type="button" class="btn btn-secondary btn-block">
+              Restaurar Padrão da Bruna
+            </button>
+          </form>
+        </div>
       </section>
     </main>
 
@@ -315,7 +369,7 @@
           <path d="M12 3l2.2 5.3L19.5 10l-5.3 2.2L12 17.5l-2.2-5.3L4.5 10l5.3-1.7L12 3z" />
           <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z" />
         </svg>
-        <span>IA</span>
+        <span id="nav-ia-label">Bruna</span>
       </button>
     </nav>
   </div>
