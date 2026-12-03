@@ -2742,13 +2742,1083 @@ class FirestoreStore(PadariaStoreBase):
 
 
 # ---------------------------------------------------------------------------
-# Fábrica Automática: Cloud Firestore (se configurado) -> Fallback SQLite
+# Implementação 3: Supabase (PostgreSQL via PostgREST HTTPS — Grátis s/ Cartão)
+# ---------------------------------------------------------------------------
+
+class SupabaseStore(PadariaStoreBase):
+    backend_nome = "supabase"
+
+    def __init__(self, url: str, service_key: str, http_client: Optional[Any] = None) -> None:
+        super().__init__()
+        import httpx
+
+        self.base_url = url.rstrip("/")
+        self.rest_url = f"{self.base_url}/rest/v1"
+        self.service_key = service_key
+        self._client = http_client or httpx.Client(timeout=20.0)
+
+    def info_conexao(self) -> dict[str, Any]:
+        return {
+            "backend": "supabase",
+            "detalhe": self.base_url,
+            "backups_locais": False,
+        }
+
+    def criar_backup_diario(self, max_backups: int = MAX_BACKUPS_DIARIOS) -> Optional[Path]:
+        return None
+
+    def _headers(self, prefer: Optional[str] = None) -> dict[str, str]:
+        h = {
+            "apikey": self.service_key,
+            "Authorization": f"Bearer {self.service_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if prefer:
+            h["Prefer"] = prefer
+        return h
+
+    def _req(
+        self,
+        method: str,
+        table: str,
+        params: Optional[dict[str, str]] = None,
+        json_body: Any = None,
+        prefer: Optional[str] = None,
+    ) -> Any:
+        resp = self._client.request(
+            method,
+            f"{self.rest_url}/{table}",
+            params=params,
+            json=json_body,
+            headers=self._headers(prefer),
+        )
+        if resp.status_code >= 400:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Erro no Supabase ({table} {resp.status_code}): {resp.text[:240]}",
+            )
+        if not resp.content:
+            return None
+        return resp.json()
+
+    def inicializar(self) -> None:
+        agora = agora_iso()
+        # Popula os 59 produtos base se a tabela estiver vazia
+        existentes = self._req("GET", "produtos", params={"select": "id", "limit": "1"}) or []
+        if not existentes:
+            itens = carregar_catalogo_base_json()
+            if itens:
+                lote = [
+                    {
+                        "id": it["id"],
+                        "nome": it["nome"],
+                        "categoria": it["categoria"],
+                        "modo_padrao": it.get("modo_padrao", "unidade"),
+                        "unidades_por_tela": it.get("unidades_por_tela"),
+                        "foto_url": None,
+                        "ativo": bool(it.get("ativo", True)),
+                        "ordem": idx,
+                        "criado_em": agora,
+                        "atualizado_em": agora,
+                    }
+                    for idx, it in enumerate(itens)
+                ]
+                self._req(
+                    "POST",
+                    "produtos",
+                    params={"on_conflict": "id"},
+                    json_body=lote,
+                    prefer="resolution=ignore-duplicates",
+                )
+
+        # Config padrão da IA (Bruna) e do Sistema (Alarme/PIN)
+        self._req(
+            "POST",
+            "config_ia",
+            params={"on_conflict": "id"},
+            json_body={
+                "id": 1,
+                "nome": IA_CONFIG_PADRAO["nome"],
+                "papel": IA_CONFIG_PADRAO["papel"],
+                "personalidade": IA_CONFIG_PADRAO["personalidade"],
+                "foto_url": None,
+                "atualizado_em": agora,
+            },
+            prefer="resolution=ignore-duplicates",
+        )
+        self._req(
+            "POST",
+            "config_sistema",
+            params={"on_conflict": "id"},
+            json_body={
+                "id": 1,
+                "pin_patroa": SISTEMA_CONFIG_PADRAO["pin_patroa"],
+                "horarios_alarme_json": SISTEMA_CONFIG_PADRAO["horarios_alarme"],
+                "alarme_ativo": True,
+                "alarme_som": True,
+                "aviso_antecedencia_min": SISTEMA_CONFIG_PADRAO["aviso_antecedencia_min"],
+                "atualizado_em": agora,
+            },
+            prefer="resolution=ignore-duplicates",
+        )
+
+    def _sync_pd(self, data_str: str, produto_id: str) -> None:
+        forns = (
+            self._req(
+                "GET",
+                "fornadas",
+                params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}", "order": "id.asc"},
+            )
+            or []
+        )
+        soma_telas = sum(int(f.get("qtd_telas") or 0) for f in forns)
+        soma_soltos = sum(int(f.get("soltos") or 0) for f in forns)
+        soma_unidades = sum(int(f.get("total_unidades") or 0) for f in forns)
+        ultimo_un_tela = next(
+            (f.get("unidades_por_tela") for f in reversed(forns) if f.get("unidades_por_tela")),
+            None,
+        )
+        atual = (
+            self._req(
+                "GET",
+                "producao_diaria",
+                params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}", "select": "pronto"},
+            )
+            or []
+        )
+        pronto_atual = bool(atual[0].get("pronto", False)) if atual else False
+        self._req(
+            "POST",
+            "producao_diaria",
+            params={"on_conflict": "data,produto_id"},
+            json_body={
+                "data": data_str,
+                "produto_id": produto_id,
+                "qtd_telas": soma_telas,
+                "un_por_tela": ultimo_un_tela,
+                "qtd_soltos": soma_soltos,
+                "total_unidades": soma_unidades,
+                "pronto": pronto_atual,
+                "updated_at": agora_iso(),
+            },
+            prefer="resolution=merge-duplicates",
+        )
+
+    def _capturar_snapshot_dia(self, data_str: str) -> dict[str, Any]:
+        pds = self._req("GET", "producao_diaria", params={"data": f"eq.{data_str}"}) or []
+        forns = self._req("GET", "fornadas", params={"data": f"eq.{data_str}", "order": "id.asc"}) or []
+        return {"data": data_str, "producao_diaria": pds, "fornadas": forns}
+
+    def _restaurar_snapshot_dia(self, snapshot: dict[str, Any]) -> str:
+        data_str = snapshot["data"]
+        self._req("DELETE", "fornadas", params={"data": f"eq.{data_str}"})
+        self._req("DELETE", "producao_diaria", params={"data": f"eq.{data_str}"})
+        if snapshot["producao_diaria"]:
+            lote_pd = [
+                {
+                    "data": r["data"],
+                    "produto_id": r["produto_id"],
+                    "qtd_telas": r["qtd_telas"],
+                    "un_por_tela": r.get("un_por_tela"),
+                    "qtd_soltos": r["qtd_soltos"],
+                    "total_unidades": r["total_unidades"],
+                    "pronto": bool(r.get("pronto", False)),
+                    "updated_at": r["updated_at"],
+                }
+                for r in snapshot["producao_diaria"]
+            ]
+            self._req("POST", "producao_diaria", json_body=lote_pd)
+        if snapshot["fornadas"]:
+            lote_f = [
+                {
+                    "data": f["data"],
+                    "produto_id": f["produto_id"],
+                    "modo": f["modo"],
+                    "qtd_telas": f["qtd_telas"],
+                    "unidades_por_tela": f.get("unidades_por_tela"),
+                    "soltos": f["soltos"],
+                    "total_unidades": f["total_unidades"],
+                    "origem": f.get("origem", "balcao"),
+                    "criado_em": f["criado_em"],
+                }
+                for f in snapshot["fornadas"]
+            ]
+            self._req("POST", "fornadas", json_body=lote_f)
+        return data_str
+
+    @staticmethod
+    def _ser_prod(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": r["id"],
+            "nome": r["nome"],
+            "categoria": r["categoria"],
+            "modo_padrao": r.get("modo_padrao", "unidade"),
+            "unidades_por_tela": r.get("unidades_por_tela"),
+            "foto_url": r.get("foto_url"),
+            "ativo": bool(r.get("ativo", True)),
+            "ordem": int(r.get("ordem", 0)),
+        }
+
+    # --- Produtos ---
+    def listar_todos_produtos(self) -> list[dict[str, Any]]:
+        rows = self._req("GET", "produtos", params={"order": "ordem.asc,nome.asc"}) or []
+        return [self._ser_prod(r) for r in rows]
+
+    def criar_produto(self, nome: str, categoria: str, modo_padrao: str, unidades_por_tela: Optional[int], ativo: bool) -> dict[str, Any]:
+        todos = self.listar_todos_produtos()
+        ids = {p["id"] for p in todos}
+        base_id = gerar_slug(nome)
+        pid = base_id
+        contador = 2
+        while pid in ids:
+            pid = f"{base_id}-{contador}"
+            contador += 1
+        max_ordem = max((p["ordem"] for p in todos), default=0)
+        agora = agora_iso()
+        criado = self._req(
+            "POST",
+            "produtos",
+            json_body={
+                "id": pid,
+                "nome": nome,
+                "categoria": categoria,
+                "modo_padrao": modo_padrao,
+                "unidades_por_tela": unidades_por_tela,
+                "foto_url": None,
+                "ativo": bool(ativo),
+                "ordem": max_ordem + 1,
+                "criado_em": agora,
+                "atualizado_em": agora,
+            },
+            prefer="return=representation",
+        )
+        return self._ser_prod(criado[0])
+
+    def atualizar_produto(
+        self,
+        produto_id: str,
+        nome: Optional[str],
+        categoria: Optional[str],
+        modo_padrao: Optional[str],
+        unidades_por_tela: Optional[int],
+        limpar_unidades_por_tela: bool,
+        ativo: Optional[bool],
+    ) -> dict[str, Any]:
+        rows = self._req("GET", "produtos", params={"id": f"eq.{produto_id}"}) or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+        atual = rows[0]
+        n = nome.strip() if nome is not None else atual["nome"]
+        c = categoria.strip() if categoria is not None else atual["categoria"]
+        if not n or not c:
+            raise HTTPException(status_code=400, detail="Nome e categoria não podem ficar vazios.")
+        mp = modo_padrao if modo_padrao is not None else atual["modo_padrao"]
+        un_t = None if limpar_unidades_por_tela else (unidades_por_tela if unidades_por_tela is not None else atual.get("unidades_por_tela"))
+        at = bool(ativo) if ativo is not None else bool(atual.get("ativo", True))
+        upd = self._req(
+            "PATCH",
+            "produtos",
+            params={"id": f"eq.{produto_id}"},
+            json_body={
+                "nome": n,
+                "categoria": c,
+                "modo_padrao": mp,
+                "unidades_por_tela": un_t,
+                "ativo": at,
+                "atualizado_em": agora_iso(),
+            },
+            prefer="return=representation",
+        )
+        return self._ser_prod(upd[0])
+
+    def atualizar_foto_produto(self, produto_id: str, nova_url: Optional[str]) -> tuple[dict[str, Any], Optional[str]]:
+        rows = self._req("GET", "produtos", params={"id": f"eq.{produto_id}"}) or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+        antiga = rows[0].get("foto_url")
+        upd = self._req(
+            "PATCH",
+            "produtos",
+            params={"id": f"eq.{produto_id}"},
+            json_body={"foto_url": nova_url, "atualizado_em": agora_iso()},
+            prefer="return=representation",
+        )
+        return self._ser_prod(upd[0]), antiga
+
+    def excluir_produto(self, produto_id: str) -> tuple[str, Optional[str]]:
+        rows = self._req("GET", "produtos", params={"id": f"eq.{produto_id}"}) or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+        nome, foto = rows[0]["nome"], rows[0].get("foto_url")
+        self._req("DELETE", "produtos", params={"id": f"eq.{produto_id}"})
+        return nome, foto
+
+    # --- Produção Diária ---
+    def carregar_producao_dia(self, data_str: str) -> dict[str, Any]:
+        prods_map = {p["id"]: p for p in self.listar_todos_produtos()}
+        pds = self._req("GET", "producao_diaria", params={"data": f"eq.{data_str}"}) or []
+        forns = self._req("GET", "fornadas", params={"data": f"eq.{data_str}", "order": "id.asc"}) or []
+        por_prod: dict[str, list[dict[str, Any]]] = {}
+        for f in forns:
+            por_prod.setdefault(f["produto_id"], []).append(f)
+
+        itens = []
+        for r in pds:
+            prod = prods_map.get(r["produto_id"])
+            if not prod:
+                continue
+            f_list = por_prod.get(prod["id"], [])
+            itens.append(
+                {
+                    "registro_id": r["id"],
+                    "produto": prod,
+                    "total_unidades": int(r.get("total_unidades") or 0),
+                    "total_telas": int(r.get("qtd_telas") or 0),
+                    "un_por_tela": r.get("un_por_tela"),
+                    "total_soltos": int(r.get("qtd_soltos") or 0),
+                    "pronto": bool(r.get("pronto", False)),
+                    "qtd_fornadas": len(f_list),
+                    "updated_at": r.get("updated_at", ""),
+                    "fornadas": f_list,
+                }
+            )
+        itens.sort(key=lambda x: (1 if x["pronto"] else 0, x["produto"]["ordem"], x["produto"]["nome"].lower()))
+        return {
+            "data": data_str,
+            "totais": {
+                "produtos_selecionados": len(itens),
+                "produtos_lancados": sum(1 for i in itens if i["total_unidades"] > 0),
+                "produtos_prontos": sum(1 for i in itens if i["pronto"]),
+                "total_unidades": sum(i["total_unidades"] for i in itens),
+                "total_telas": sum(i["total_telas"] for i in itens),
+                "total_soltos": sum(i["total_soltos"] for i in itens),
+                "total_fornadas": sum(i["qtd_fornadas"] for i in itens),
+            },
+            "itens": itens,
+        }
+
+    def alternar_produto_do_dia(self, data_str: str, produto_id: str, forcar_remocao: bool) -> dict[str, Any]:
+        prods = self._req("GET", "produtos", params={"id": f"eq.{produto_id}"}) or []
+        if not prods:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+        regs = self._req("GET", "producao_diaria", params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}"}) or []
+        undo_id = None
+        if regs:
+            if int(regs[0].get("total_unidades") or 0) > 0 and not forcar_remocao:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Este produto já possui fornadas lançadas hoje. Zere as fornadas ou confirme a remoção.",
+                )
+            snap = self._capturar_snapshot_dia(data_str)
+            self._req("DELETE", "fornadas", params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}"})
+            self._req("DELETE", "producao_diaria", params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}"})
+            undo_id = self._registrar_undo(snap, f"Remoção de {prods[0]['nome']}")
+            selecionado = False
+        else:
+            self._req(
+                "POST",
+                "producao_diaria",
+                params={"on_conflict": "data,produto_id"},
+                json_body={
+                    "data": data_str,
+                    "produto_id": produto_id,
+                    "qtd_telas": 0,
+                    "un_por_tela": None,
+                    "qtd_soltos": 0,
+                    "total_unidades": 0,
+                    "pronto": False,
+                    "updated_at": agora_iso(),
+                },
+                prefer="resolution=merge-duplicates",
+            )
+            selecionado = True
+        return {"data": data_str, "produto_id": produto_id, "selecionado": selecionado, "undo_id": undo_id}
+
+    def remover_produto_do_dia(self, data_str: str, produto_id: str) -> dict[str, Any]:
+        prods = self._req("GET", "produtos", params={"id": f"eq.{produto_id}"}) or []
+        nome = prods[0]["nome"] if prods else produto_id
+        snap = self._capturar_snapshot_dia(data_str)
+        self._req("DELETE", "fornadas", params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}"})
+        self._req("DELETE", "producao_diaria", params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}"})
+        undo_id = self._registrar_undo(snap, f"Remoção de {nome}")
+        return {"removido": True, "produto_id": produto_id, "undo_id": undo_id, "producao": self.carregar_producao_dia(data_str)}
+
+    def lancar_fornada(
+        self,
+        data_str: str,
+        produto_id: str,
+        modo: str,
+        qtd_telas: int,
+        un_tela: Optional[int],
+        soltos: int,
+        total_unidades: int,
+        salvar_padrao: bool,
+        origem: str,
+    ) -> dict[str, Any]:
+        prods = self._req("GET", "produtos", params={"id": f"eq.{produto_id}"}) or []
+        if not prods:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+        snap = self._capturar_snapshot_dia(data_str)
+        agora = agora_iso()
+        criado = self._req(
+            "POST",
+            "fornadas",
+            json_body={
+                "data": data_str,
+                "produto_id": produto_id,
+                "modo": modo,
+                "qtd_telas": qtd_telas,
+                "unidades_por_tela": un_tela,
+                "soltos": soltos,
+                "total_unidades": total_unidades,
+                "origem": origem,
+                "criado_em": agora,
+            },
+            prefer="return=representation",
+        )
+        self._sync_pd(data_str, produto_id)
+        if salvar_padrao and modo == "tela" and un_tela:
+            self._req(
+                "PATCH",
+                "produtos",
+                params={"id": f"eq.{produto_id}"},
+                json_body={"unidades_por_tela": un_tela, "modo_padrao": "tela", "atualizado_em": agora},
+            )
+        undo_id = self._registrar_undo(snap, f"Lançamento em {prods[0]['nome']}")
+        return {"fornada": criado[0], "undo_id": undo_id, "producao": self.carregar_producao_dia(data_str)}
+
+    def editar_fornada(
+        self,
+        fornada_id: str,
+        modo: str,
+        qtd_telas: int,
+        un_tela: Optional[int],
+        soltos: int,
+        total_unidades: int,
+        salvar_padrao: bool,
+    ) -> dict[str, Any]:
+        rows = self._req("GET", "fornadas", params={"id": f"eq.{fornada_id}"}) or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Fornada não encontrada.")
+        atual = rows[0]
+        snap = self._capturar_snapshot_dia(atual["data"])
+        upd = self._req(
+            "PATCH",
+            "fornadas",
+            params={"id": f"eq.{fornada_id}"},
+            json_body={
+                "modo": modo,
+                "qtd_telas": qtd_telas,
+                "unidades_por_tela": un_tela,
+                "soltos": soltos,
+                "total_unidades": total_unidades,
+            },
+            prefer="return=representation",
+        )
+        self._sync_pd(atual["data"], atual["produto_id"])
+        if salvar_padrao and modo == "tela" and un_tela:
+            self._req(
+                "PATCH",
+                "produtos",
+                params={"id": f"eq.{atual['produto_id']}"},
+                json_body={"unidades_por_tela": un_tela, "modo_padrao": "tela", "atualizado_em": agora_iso()},
+            )
+        undo_id = self._registrar_undo(snap, "Edição de fornada")
+        return {"fornada": upd[0], "undo_id": undo_id, "producao": self.carregar_producao_dia(atual["data"])}
+
+    def excluir_fornada(self, fornada_id: str) -> dict[str, Any]:
+        rows = self._req("GET", "fornadas", params={"id": f"eq.{fornada_id}"}) or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Fornada não encontrada.")
+        atual = rows[0]
+        snap = self._capturar_snapshot_dia(atual["data"])
+        self._req("DELETE", "fornadas", params={"id": f"eq.{fornada_id}"})
+        self._sync_pd(atual["data"], atual["produto_id"])
+        undo_id = self._registrar_undo(snap, "Exclusão de fornada")
+        return {"excluida_id": fornada_id, "undo_id": undo_id, "producao": self.carregar_producao_dia(atual["data"])}
+
+    def zerar_fornadas_produto(self, data_str: str, produto_id: str) -> dict[str, Any]:
+        snap = self._capturar_snapshot_dia(data_str)
+        self._req("DELETE", "fornadas", params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}"})
+        self._sync_pd(data_str, produto_id)
+        undo_id = self._registrar_undo(snap, "Zerar produção do item")
+        return {"zerado": True, "undo_id": undo_id, "producao": self.carregar_producao_dia(data_str)}
+
+    def alternar_pronto_produto(self, data_str: str, produto_id: str, pronto: bool) -> dict[str, Any]:
+        regs = self._req("GET", "producao_diaria", params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}"}) or []
+        if regs:
+            self._req(
+                "PATCH",
+                "producao_diaria",
+                params={"data": f"eq.{data_str}", "produto_id": f"eq.{produto_id}"},
+                json_body={"pronto": bool(pronto), "updated_at": agora_iso()},
+            )
+        else:
+            self._req(
+                "POST",
+                "producao_diaria",
+                json_body={
+                    "data": data_str,
+                    "produto_id": produto_id,
+                    "qtd_telas": 0,
+                    "un_por_tela": None,
+                    "qtd_soltos": 0,
+                    "total_unidades": 0,
+                    "pronto": bool(pronto),
+                    "updated_at": agora_iso(),
+                },
+            )
+        return {"pronto": pronto, "producao": self.carregar_producao_dia(data_str)}
+
+    def executar_acoes_ia(self, data_str: str, acoes_brutas: list[dict[str, Any]]) -> tuple[list[str], Optional[str], dict[str, Any]]:
+        mapa_prods = {p["id"]: p for p in self.listar_todos_produtos()}
+        snap = self._capturar_snapshot_dia(data_str)
+        agora = agora_iso()
+        acoes_executadas: list[str] = []
+
+        for acao in acoes_brutas:
+            if not isinstance(acao, dict):
+                continue
+            tipo = acao.get("tipo")
+            pid = acao.get("produto_id")
+            if pid not in mapa_prods:
+                continue
+            prod = mapa_prods[pid]
+
+            if tipo == "selecionar_produto":
+                self._req(
+                    "POST",
+                    "producao_diaria",
+                    params={"on_conflict": "data,produto_id"},
+                    json_body={"data": data_str, "produto_id": pid, "qtd_telas": 0, "un_por_tela": None, "qtd_soltos": 0, "total_unidades": 0, "pronto": False, "updated_at": agora},
+                    prefer="resolution=ignore-duplicates",
+                )
+                acoes_executadas.append(f"Selecionado: {prod['nome']}")
+            elif tipo == "remover_produto_dia":
+                self._req("DELETE", "fornadas", params={"data": f"eq.{data_str}", "produto_id": f"eq.{pid}"})
+                self._req("DELETE", "producao_diaria", params={"data": f"eq.{data_str}", "produto_id": f"eq.{pid}"})
+                acoes_executadas.append(f"Removido do dia: {prod['nome']}")
+            elif tipo == "zerar_produto_dia":
+                self._req("DELETE", "fornadas", params={"data": f"eq.{data_str}", "produto_id": f"eq.{pid}"})
+                self._sync_pd(data_str, pid)
+                acoes_executadas.append(f"Zerado no dia: {prod['nome']}")
+            elif tipo == "lancar_fornada":
+                modo = acao.get("modo") if acao.get("modo") in ("tela", "unidade") else "unidade"
+                qtd_telas = int(acao.get("qtd_telas") or 0)
+                un_tela = int(acao["unidades_por_tela"]) if acao.get("unidades_por_tela") is not None else (prod.get("unidades_por_tela") if modo == "tela" else None)
+                soltos = int(acao.get("soltos") or 0)
+                total_un = int(acao.get("total_unidades") or 0)
+                if modo == "tela":
+                    if qtd_telas > 0 and (not un_tela or un_tela <= 0):
+                        continue
+                    total_calc = qtd_telas * (un_tela or 0) + soltos
+                    if total_calc <= 0:
+                        continue
+                    self._req(
+                        "POST",
+                        "fornadas",
+                        json_body={"data": data_str, "produto_id": pid, "modo": "tela", "qtd_telas": qtd_telas, "unidades_por_tela": un_tela, "soltos": soltos, "total_unidades": total_calc, "origem": "balcao", "criado_em": agora},
+                    )
+                    if acao.get("salvar_padrao") and un_tela:
+                        self._req("PATCH", "produtos", params={"id": f"eq.{pid}"}, json_body={"unidades_por_tela": un_tela, "modo_padrao": "tela", "atualizado_em": agora})
+                    self._sync_pd(data_str, pid)
+                    acoes_executadas.append(f"+{total_calc} un em {prod['nome']} ({qtd_telas} telas)")
+                else:
+                    if total_un <= 0:
+                        continue
+                    self._req(
+                        "POST",
+                        "fornadas",
+                        json_body={"data": data_str, "produto_id": pid, "modo": "unidade", "qtd_telas": 0, "unidades_por_tela": None, "soltos": 0, "total_unidades": total_un, "origem": "balcao", "criado_em": agora},
+                    )
+                    self._sync_pd(data_str, pid)
+                    acoes_executadas.append(f"+{total_un} un em {prod['nome']}")
+
+        undo_id = self._registrar_undo(snap, "Comando da IA") if acoes_executadas else None
+        return acoes_executadas, undo_id, self.carregar_producao_dia(data_str)
+
+    def aplicar_itens_foto(self, data_str: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
+        mapa_prods = {p["id"]: p for p in self.listar_todos_produtos()}
+        snap = self._capturar_snapshot_dia(data_str)
+        agora = agora_iso()
+        aplicados = 0
+        for item in itens:
+            pid = item["produto_id"]
+            if pid not in mapa_prods:
+                continue
+            self._req(
+                "POST",
+                "producao_diaria",
+                params={"on_conflict": "data,produto_id"},
+                json_body={"data": data_str, "produto_id": pid, "qtd_telas": 0, "un_por_tela": None, "qtd_soltos": 0, "total_unidades": 0, "pronto": False, "updated_at": agora},
+                prefer="resolution=ignore-duplicates",
+            )
+            qtd = item.get("quantidade")
+            if qtd and qtd > 0:
+                self._req(
+                    "POST",
+                    "fornadas",
+                    json_body={"data": data_str, "produto_id": pid, "modo": "unidade", "qtd_telas": 0, "unidades_por_tela": None, "soltos": 0, "total_unidades": qtd, "origem": "balcao", "criado_em": agora},
+                )
+                self._sync_pd(data_str, pid)
+            aplicados += 1
+        undo_id = self._registrar_undo(snap, f"Aplicar foto ({aplicados} itens)")
+        return {"aplicados": aplicados, "undo_id": undo_id, "producao": self.carregar_producao_dia(data_str)}
+
+    def _listar_producao_diaria_bruta(self) -> list[dict[str, Any]]:
+        return self._req("GET", "producao_diaria") or []
+
+    def _listar_fornadas_brutas(self, inicio: str, fim: str) -> list[dict[str, Any]]:
+        todas = self._req("GET", "fornadas") or []
+        return [f for f in todas if inicio <= str(f.get("data", "")) <= fim]
+
+    # --- Encomendas & Empresas ---
+    @staticmethod
+    def _ser_avulsa(row: dict[str, Any], data_ref: str) -> dict[str, Any]:
+        raw_itens = row.get("itens_json")
+        if isinstance(raw_itens, str):
+            try:
+                itens = json.loads(raw_itens)
+            except json.JSONDecodeError:
+                itens = []
+        else:
+            itens = raw_itens or []
+        concluida = bool(row.get("concluida", False))
+        pronta = True if concluida else bool(row.get("pronta", False))
+        urgencia, atrasada, minutos_restantes = classificar_urgencia_entrega(
+            row["data"], row.get("horario", ""), concluida, pronta, data_ref
+        )
+        return {
+            "tipo": "avulsa",
+            "id": row["id"],
+            "chave": f"avulsa-{row['id']}",
+            "nome": row["nome"],
+            "endereco": row.get("endereco", ""),
+            "telefone": row.get("telefone", ""),
+            "data": row["data"],
+            "horario": row.get("horario", ""),
+            "itens": itens,
+            "total_unidades": sum(int(i.get("quantidade") or 0) for i in itens),
+            "valor_total": float(row.get("valor_total") or 0),
+            "valor_entrada": float(row.get("valor_entrada") or 0),
+            "status_pagamento": row.get("status_pagamento", "pagar_na_retirada"),
+            "prioridade": row.get("prioridade", "normal"),
+            "urgencia": urgencia,
+            "minutos_restantes": minutos_restantes,
+            "observacoes": row.get("observacoes", ""),
+            "pronta": pronta,
+            "concluida": concluida,
+            "atrasada": atrasada,
+            "eh_hoje": row["data"] == data_ref,
+            "atualizado_em": row.get("atualizado_em", ""),
+        }
+
+    def listar_encomendas_unificadas(self, data_ref: str, apenas_data: Optional[str] = None) -> list[dict[str, Any]]:
+        av_params = {"data": f"eq.{apenas_data}"} if apenas_data else None
+        av_rows = self._req("GET", "encomendas_avulsas", params=av_params) or []
+        unificadas = [self._ser_avulsa(r, data_ref) for r in av_rows]
+
+        emps = {str(e["id"]): e for e in self.listar_empresas() if e["ativo"]}
+        lim_p = (date.fromisoformat(data_ref) - timedelta(days=3)).isoformat()
+        lim_f = (date.fromisoformat(data_ref) + timedelta(days=31)).isoformat()
+        cr_params = {"data": f"eq.{apenas_data}"} if apenas_data else None
+        cr_rows = self._req("GET", "cronogramas_diarios", params=cr_params) or []
+
+        for r in cr_rows:
+            if r.get("sem_entrega") or int(r.get("quantidade") or 0) <= 0:
+                continue
+            dt = str(r.get("data") or "")
+            if not apenas_data and not (lim_p <= dt <= lim_f):
+                continue
+            emp = emps.get(str(r.get("empresa_id")))
+            if not emp:
+                continue
+            concluida = bool(r.get("concluida", False))
+            pronta = True if concluida else bool(r.get("pronta", False))
+            urgencia, atrasada, minutos_restantes = classificar_urgencia_entrega(
+                dt, emp["horario_padrao"], concluida, pronta, data_ref
+            )
+            unificadas.append(
+                {
+                    "tipo": "recorrente",
+                    "id": r["id"],
+                    "empresa_id": emp["id"],
+                    "chave": f"rec-{emp['id']}-{dt}",
+                    "nome": emp["nome"],
+                    "endereco": "",
+                    "telefone": "",
+                    "data": dt,
+                    "horario": emp["horario_padrao"],
+                    "itens": [{"produto_id": emp.get("produto_id"), "nome": emp["produto_nome"], "quantidade": int(r["quantidade"])}],
+                    "total_unidades": int(r["quantidade"]),
+                    "valor_total": 0.0,
+                    "valor_entrada": 0.0,
+                    "status_pagamento": "pago",
+                    "prioridade": emp["prioridade"],
+                    "urgencia": urgencia,
+                    "minutos_restantes": minutos_restantes,
+                    "observacoes": emp["observacoes"],
+                    "pronta": pronta,
+                    "concluida": concluida,
+                    "atrasada": atrasada,
+                    "eh_hoje": dt == data_ref,
+                    "atualizado_em": r.get("updated_at", ""),
+                }
+            )
+        unificadas.sort(key=chave_ordem_entrega)
+        return unificadas
+
+    def criar_encomenda_avulsa(self, dados: dict[str, Any]) -> dict[str, Any]:
+        agora = agora_iso()
+        criado = self._req(
+            "POST",
+            "encomendas_avulsas",
+            json_body={
+                "nome": dados["nome"],
+                "endereco": dados["endereco"],
+                "telefone": dados["telefone"],
+                "data": dados["data"],
+                "horario": dados["horario"],
+                "itens_json": dados["itens"],
+                "valor_total": dados["valor_total"],
+                "valor_entrada": dados["valor_entrada"],
+                "status_pagamento": dados["status_pagamento"],
+                "prioridade": dados["prioridade"],
+                "observacoes": dados["observacoes"],
+                "pronta": bool(dados.get("concluida", False)),
+                "concluida": bool(dados.get("concluida", False)),
+                "criado_em": agora,
+                "atualizado_em": agora,
+            },
+            prefer="return=representation",
+        )
+        return self._ser_avulsa(criado[0], hoje_iso())
+
+    def atualizar_encomenda_avulsa(self, encomenda_id: str, dados: dict[str, Any]) -> dict[str, Any]:
+        upd = self._req(
+            "PATCH",
+            "encomendas_avulsas",
+            params={"id": f"eq.{encomenda_id}"},
+            json_body={
+                "nome": dados["nome"],
+                "endereco": dados["endereco"],
+                "telefone": dados["telefone"],
+                "data": dados["data"],
+                "horario": dados["horario"],
+                "itens_json": dados["itens"],
+                "valor_total": dados["valor_total"],
+                "valor_entrada": dados["valor_entrada"],
+                "status_pagamento": dados["status_pagamento"],
+                "prioridade": dados["prioridade"],
+                "observacoes": dados["observacoes"],
+                "concluida": bool(dados.get("concluida", False)),
+                "atualizado_em": agora_iso(),
+            },
+            prefer="return=representation",
+        )
+        if not upd:
+            raise HTTPException(status_code=404, detail="Encomenda não encontrada.")
+        return self._ser_avulsa(upd[0], hoje_iso())
+
+    def patch_encomenda_avulsa(self, encomenda_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        body: dict[str, Any] = {"atualizado_em": agora_iso()}
+        if patch.get("concluida") is not None:
+            body["concluida"] = bool(patch["concluida"])
+            if patch["concluida"]:
+                body["pronta"] = True
+        if patch.get("pronta") is not None:
+            body["pronta"] = bool(patch["pronta"])
+        if patch.get("status_pagamento"):
+            body["status_pagamento"] = patch["status_pagamento"]
+        if patch.get("prioridade"):
+            body["prioridade"] = patch["prioridade"]
+        upd = self._req(
+            "PATCH",
+            "encomendas_avulsas",
+            params={"id": f"eq.{encomenda_id}"},
+            json_body=body,
+            prefer="return=representation",
+        )
+        if not upd:
+            raise HTTPException(status_code=404, detail="Encomenda não encontrada.")
+        return self._ser_avulsa(upd[0], hoje_iso())
+
+    def excluir_encomenda_avulsa(self, encomenda_id: str) -> None:
+        rows = self._req("GET", "encomendas_avulsas", params={"id": f"eq.{encomenda_id}", "select": "id"}) or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Encomenda não encontrada.")
+        self._req("DELETE", "encomendas_avulsas", params={"id": f"eq.{encomenda_id}"})
+
+    def listar_empresas(self) -> list[dict[str, Any]]:
+        rows = self._req("GET", "empresas_recorrentes", params={"order": "ativo.desc,nome.asc"}) or []
+        return [
+            {
+                "id": r["id"],
+                "nome": r["nome"],
+                "produto_id": r.get("produto_id"),
+                "produto_nome": r["produto_nome"],
+                "horario_padrao": r.get("horario_padrao", ""),
+                "prioridade": r.get("prioridade", "alta"),
+                "observacoes": r.get("observacoes", ""),
+                "ativo": bool(r.get("ativo", True)),
+            }
+            for r in rows
+        ]
+
+    def criar_empresa(self, dados: dict[str, Any]) -> dict[str, Any]:
+        agora = agora_iso()
+        criado = self._req(
+            "POST",
+            "empresas_recorrentes",
+            json_body={
+                "nome": dados["nome"],
+                "produto_id": dados.get("produto_id"),
+                "produto_nome": dados["produto_nome"],
+                "horario_padrao": dados.get("horario_padrao", ""),
+                "prioridade": dados.get("prioridade", "alta"),
+                "observacoes": dados.get("observacoes", ""),
+                "ativo": bool(dados.get("ativo", True)),
+                "criado_em": agora,
+                "atualizado_em": agora,
+            },
+            prefer="return=representation",
+        )
+        r = criado[0]
+        return {k: r.get(k) for k in ("id", "nome", "produto_id", "produto_nome", "horario_padrao", "prioridade", "observacoes", "ativo")}
+
+    def atualizar_empresa(self, empresa_id: str, dados: dict[str, Any]) -> dict[str, Any]:
+        upd = self._req(
+            "PATCH",
+            "empresas_recorrentes",
+            params={"id": f"eq.{empresa_id}"},
+            json_body={
+                "nome": dados["nome"],
+                "produto_id": dados.get("produto_id"),
+                "produto_nome": dados["produto_nome"],
+                "horario_padrao": dados.get("horario_padrao", ""),
+                "prioridade": dados.get("prioridade", "alta"),
+                "observacoes": dados.get("observacoes", ""),
+                "ativo": bool(dados.get("ativo", True)),
+                "atualizado_em": agora_iso(),
+            },
+            prefer="return=representation",
+        )
+        if not upd:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+        r = upd[0]
+        return {k: r.get(k) for k in ("id", "nome", "produto_id", "produto_nome", "horario_padrao", "prioridade", "observacoes", "ativo")}
+
+    def excluir_empresa(self, empresa_id: str) -> None:
+        rows = self._req("GET", "empresas_recorrentes", params={"id": f"eq.{empresa_id}", "select": "id"}) or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+        self._req("DELETE", "empresas_recorrentes", params={"id": f"eq.{empresa_id}"})
+
+    def obter_grade_empresa(self, empresa_id: str, mes_str: str) -> dict[str, Any]:
+        ano, mes_num = validar_mes_iso(mes_str)
+        _, num_dias = calendar.monthrange(ano, mes_num)
+        inicio = f"{ano:04d}-{mes_num:02d}-01"
+        fim = f"{ano:04d}-{mes_num:02d}-{num_dias:02d}"
+        emps = self._req("GET", "empresas_recorrentes", params={"id": f"eq.{empresa_id}"}) or []
+        if not emps:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+        emp = emps[0]
+        rows = self._req("GET", "cronogramas_diarios", params={"empresa_id": f"eq.{empresa_id}"}) or []
+        mapa = {r["data"]: r for r in rows if inicio <= str(r.get("data", "")) <= fim}
+        dias = []
+        for dia in range(1, num_dias + 1):
+            d_obj = date(ano, mes_num, dia)
+            d_iso = d_obj.isoformat()
+            reg = mapa.get(d_iso)
+            dias.append(
+                {
+                    "dia": dia,
+                    "data": d_iso,
+                    "dia_semana": DIAS_SEMANA_CURTO[d_obj.weekday()],
+                    "quantidade": reg.get("quantidade") if reg else None,
+                    "sem_entrega": bool(reg.get("sem_entrega", False)) if reg else False,
+                    "pronta": bool(reg.get("pronta", False)) if reg else False,
+                    "concluida": bool(reg.get("concluida", False)) if reg else False,
+                }
+            )
+        return {
+            "empresa": {k: emp.get(k) for k in ("id", "nome", "produto_id", "produto_nome", "horario_padrao", "prioridade", "observacoes", "ativo")},
+            "mes": mes_str,
+            "mes_label": f"{MESES_PT[mes_num]} / {ano}",
+            "dias": dias,
+        }
+
+    def salvar_dia_grade(self, empresa_id: str, data_str: str, payload: dict[str, Any]) -> None:
+        emps = self._req("GET", "empresas_recorrentes", params={"id": f"eq.{empresa_id}", "select": "id"}) or []
+        if not emps:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+        if payload.get("limpar"):
+            self._req("DELETE", "cronogramas_diarios", params={"empresa_id": f"eq.{empresa_id}", "data": f"eq.{data_str}"})
+            return
+        atuais = self._req("GET", "cronogramas_diarios", params={"empresa_id": f"eq.{empresa_id}", "data": f"eq.{data_str}"}) or []
+        atual = atuais[0] if atuais else None
+        if (payload.get("concluida") is not None or payload.get("pronta") is not None) and payload.get("quantidade") is None and not payload.get("sem_entrega") and atual:
+            qtd = atual.get("quantidade")
+            sem_ent = bool(atual.get("sem_entrega", False))
+            conc = bool(payload["concluida"]) if payload.get("concluida") is not None else bool(atual.get("concluida", False))
+            pronta = bool(payload["pronta"]) if payload.get("pronta") is not None else (True if conc else bool(atual.get("pronta", False)))
+        else:
+            sem_ent = bool(payload.get("sem_entrega", False))
+            qtd = None if sem_ent else payload.get("quantidade")
+            if not sem_ent and (qtd is None or qtd <= 0):
+                raise HTTPException(status_code=400, detail="Informe a quantidade ou marque como NÃO.")
+            conc = bool(payload["concluida"]) if payload.get("concluida") is not None else bool((atual or {}).get("concluida", False))
+            pronta = bool(payload["pronta"]) if payload.get("pronta") is not None else (True if conc else bool((atual or {}).get("pronta", False)))
+        self._req(
+            "POST",
+            "cronogramas_diarios",
+            params={"on_conflict": "empresa_id,data"},
+            json_body={
+                "empresa_id": int(empresa_id) if str(empresa_id).isdigit() else empresa_id,
+                "data": data_str,
+                "quantidade": qtd,
+                "sem_entrega": sem_ent,
+                "pronta": pronta,
+                "concluida": conc,
+                "updated_at": agora_iso(),
+            },
+            prefer="resolution=merge-duplicates",
+        )
+
+    def salvar_lote_grade(self, empresa_id: str, mes_str: str, dias: list[dict[str, Any]]) -> int:
+        ano, mes_num = validar_mes_iso(mes_str)
+        _, num_dias = calendar.monthrange(ano, mes_num)
+        emps = self._req("GET", "empresas_recorrentes", params={"id": f"eq.{empresa_id}", "select": "id"}) or []
+        if not emps:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+        agora = agora_iso()
+        lote = []
+        emp_id_val = int(empresa_id) if str(empresa_id).isdigit() else empresa_id
+        for it in dias:
+            if it["dia"] > num_dias:
+                continue
+            d_iso = f"{ano:04d}-{mes_num:02d}-{it['dia']:02d}"
+            sem_ent = bool(it.get("sem_entrega", False))
+            qtd = None if sem_ent else it.get("quantidade")
+            if not sem_ent and (qtd is None or qtd <= 0):
+                continue
+            lote.append(
+                {
+                    "empresa_id": emp_id_val,
+                    "data": d_iso,
+                    "quantidade": qtd,
+                    "sem_entrega": sem_ent,
+                    "pronta": False,
+                    "concluida": False,
+                    "updated_at": agora,
+                }
+            )
+        if lote:
+            self._req(
+                "POST",
+                "cronogramas_diarios",
+                params={"on_conflict": "empresa_id,data"},
+                json_body=lote,
+                prefer="resolution=merge-duplicates",
+            )
+        return len(lote)
+
+    # --- Config IA & Config Sistema ---
+    def carregar_config_ia(self) -> dict[str, Any]:
+        rows = self._req("GET", "config_ia", params={"id": "eq.1"}) or []
+        if not rows:
+            return {**IA_CONFIG_PADRAO, "foto_url": None, "atualizado_em": agora_iso()}
+        d = rows[0]
+        return {
+            "nome": d.get("nome", IA_CONFIG_PADRAO["nome"]),
+            "papel": d.get("papel", IA_CONFIG_PADRAO["papel"]),
+            "personalidade": d.get("personalidade", IA_CONFIG_PADRAO["personalidade"]),
+            "foto_url": d.get("foto_url"),
+            "atualizado_em": d.get("atualizado_em", agora_iso()),
+        }
+
+    def salvar_config_ia(self, nome: str, papel: str, personalidade: str) -> dict[str, Any]:
+        self._req(
+            "POST",
+            "config_ia",
+            params={"on_conflict": "id"},
+            json_body={"id": 1, "nome": nome, "papel": papel, "personalidade": personalidade, "atualizado_em": agora_iso()},
+            prefer="resolution=merge-duplicates",
+        )
+        return self.carregar_config_ia()
+
+    def atualizar_foto_ia(self, nova_url: Optional[str]) -> tuple[dict[str, Any], Optional[str]]:
+        antiga = self.carregar_config_ia().get("foto_url")
+        self._req(
+            "PATCH",
+            "config_ia",
+            params={"id": "eq.1"},
+            json_body={"foto_url": nova_url, "atualizado_em": agora_iso()},
+        )
+        return self.carregar_config_ia(), antiga
+
+    def carregar_config_sistema(self) -> dict[str, Any]:
+        rows = self._req("GET", "config_sistema", params={"id": "eq.1"}) or []
+        d = rows[0] if rows else {}
+        horarios = d.get("horarios_alarme_json") or list(SISTEMA_CONFIG_PADRAO["horarios_alarme"])
+        if isinstance(horarios, str):
+            try:
+                horarios = json.loads(horarios)
+            except json.JSONDecodeError:
+                horarios = ["09:00"]
+        return {
+            "horarios_alarme": sorted({str(h).strip() for h in horarios if re.fullmatch(r"\d{2}:\d{2}", str(h).strip())}),
+            "alarme_ativo": bool(d.get("alarme_ativo", True)),
+            "alarme_som": bool(d.get("alarme_som", True)),
+            "aviso_antecedencia_min": int(d.get("aviso_antecedencia_min") or 30),
+            "pin_padrao": str(d.get("pin_patroa") or SISTEMA_CONFIG_PADRAO["pin_patroa"]) == SISTEMA_CONFIG_PADRAO["pin_patroa"],
+        }
+
+    def salvar_config_sistema(self, horarios: list[str], alarme_ativo: bool, alarme_som: bool, antecedencia: int) -> dict[str, Any]:
+        self._req(
+            "PATCH",
+            "config_sistema",
+            params={"id": "eq.1"},
+            json_body={
+                "horarios_alarme_json": horarios,
+                "alarme_ativo": bool(alarme_ativo),
+                "alarme_som": bool(alarme_som),
+                "aviso_antecedencia_min": antecedencia,
+                "atualizado_em": agora_iso(),
+            },
+        )
+        return self.carregar_config_sistema()
+
+    def obter_pin_patroa(self) -> str:
+        rows = self._req("GET", "config_sistema", params={"id": "eq.1", "select": "pin_patroa"}) or []
+        return str(rows[0].get("pin_patroa") or SISTEMA_CONFIG_PADRAO["pin_patroa"]) if rows else SISTEMA_CONFIG_PADRAO["pin_patroa"]
+
+    def salvar_pin_patroa(self, pin_novo: str) -> None:
+        self._req(
+            "PATCH",
+            "config_sistema",
+            params={"id": "eq.1"},
+            json_body={"pin_patroa": pin_novo, "atualizado_em": agora_iso()},
+        )
+
+
+# ---------------------------------------------------------------------------
+# Fábrica Automática: Supabase -> Cloud Firestore -> Fallback SQLite Local
 # ---------------------------------------------------------------------------
 
 def criar_store() -> PadariaStoreBase:
-    """Usa Cloud Firestore (credencial local ou ADC no Cloud Run); senão faz fallback para SQLite local."""
+    """Seleciona automaticamente: Supabase (grátis s/ cartão) -> Firestore -> SQLite local."""
     load_dotenv(BASE_DIR / ".env", override=False)
 
+    # 1. Prioridade: Supabase (HTTPS, 100% gratuito sem cartão no Render)
+    sb_url = (os.getenv("SUPABASE_URL") or "").strip()
+    sb_key = (os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_KEY") or "").strip()
+    if sb_url and sb_key:
+        print(f"[DB] Conectado ao Supabase ({sb_url}).")
+        return SupabaseStore(sb_url, sb_key)
+
+    # 2. Alternativa: Firebase Cloud Firestore
     cred_json_raw = (
         os.getenv("FIREBASE_CREDENTIALS_JSON")
         or os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON")
@@ -2768,7 +3838,6 @@ def criar_store() -> PadariaStoreBase:
             import firebase_admin
             from firebase_admin import credentials, firestore
 
-            cred = None
             if cred_json_raw:
                 cred_info = json.loads(cred_json_raw)
                 cred = credentials.Certificate(cred_info)
@@ -2776,7 +3845,6 @@ def criar_store() -> PadariaStoreBase:
             elif cred_path and Path(cred_path).is_file():
                 cred = credentials.Certificate(cred_path)
             else:
-                # No Google Cloud Run, usa Application Default Credentials automaticamente
                 cred = credentials.ApplicationDefault()
 
             if not firebase_admin._apps:
@@ -2794,5 +3862,6 @@ def criar_store() -> PadariaStoreBase:
         except Exception as exc:
             print(f"[DB] Aviso: falha ao inicializar Firebase ({exc}). Usando fallback SQLite local.")
 
-    print(f"[DB] Usando SQLite local em {DB_PATH} (credenciais Firebase não configuradas).")
+    # 3. Fallback local: SQLite + backups rotativos
+    print(f"[DB] Usando SQLite local em {DB_PATH} (nenhum banco em nuvem configurado).")
     return SQLiteStore(DB_PATH)

@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: panificadora-sao-pedro
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: TZ
+        value: America/Sao_Paulo
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

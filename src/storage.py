@@ -7,11 +7,20 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
+import httpx
 from fastapi import HTTPException
 
 from db import FOTOS_DIR
 
 NOME_ARQUIVO_SEGURO = re.compile(r"^[a-zA-Z0-9._-]+$")
+_HTTP_CLIENT: Optional[httpx.Client] = None
+
+
+def _http() -> httpx.Client:
+    global _HTTP_CLIENT
+    if _HTTP_CLIENT is None:
+        _HTTP_CLIENT = httpx.Client(timeout=20.0)
+    return _HTTP_CLIENT
 
 
 def _otimizar_jpeg_quadrado(conteudo: bytes) -> bytes:
@@ -40,6 +49,15 @@ def _otimizar_jpeg_quadrado(conteudo: bytes) -> bytes:
         ) from exc
 
 
+def _supabase_cfg() -> Optional[tuple[str, str, str]]:
+    url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    key = (os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_KEY") or "").strip()
+    if not url or not key:
+        return None
+    bucket = (os.getenv("SUPABASE_STORAGE_BUCKET") or "fotos-produtos").strip()
+    return url, key, bucket
+
+
 def _obter_bucket_firebase() -> Optional[Any]:
     bucket_nome = (os.getenv("FIREBASE_STORAGE_BUCKET") or "").strip()
     if not bucket_nome:
@@ -56,6 +74,9 @@ def _obter_bucket_firebase() -> Optional[Any]:
 
 
 def info_storage() -> dict[str, Any]:
+    sb = _supabase_cfg()
+    if sb:
+        return {"modo": "supabase-storage", "bucket": sb[2]}
     bucket_nome = (os.getenv("FIREBASE_STORAGE_BUCKET") or "").strip()
     if bucket_nome and _obter_bucket_firebase() is not None:
         return {"modo": "firebase-storage", "bucket": bucket_nome}
@@ -63,11 +84,31 @@ def info_storage() -> dict[str, Any]:
 
 
 def salvar_foto(prefixo: str, conteudo: bytes) -> str:
-    """Otimiza e salva foto no Firebase Storage (se configurado) ou na pasta local."""
+    """Salva foto 480x480 JPEG no Supabase Storage, Firebase Storage ou pasta local."""
     jpeg_bytes = _otimizar_jpeg_quadrado(conteudo)
     stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
     prefixo_limpo = re.sub(r"[^a-zA-Z0-9_-]+", "-", prefixo).strip("-") or "foto"
     nome_arq = f"{prefixo_limpo}_{stamp}.jpg"
+
+    sb = _supabase_cfg()
+    if sb:
+        url, key, bucket = sb
+        resp = _http().post(
+            f"{url}/storage/v1/object/{bucket}/{nome_arq}",
+            content=jpeg_bytes,
+            headers={
+                "apikey": key,
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "image/jpeg",
+                "x-upsert": "true",
+            },
+        )
+        if resp.status_code >= 400:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Falha ao enviar foto ao Supabase Storage ({resp.status_code}).",
+            )
+        return f"/fotos-produtos/{nome_arq}"
 
     bucket = _obter_bucket_firebase()
     if bucket is not None:
@@ -81,9 +122,19 @@ def salvar_foto(prefixo: str, conteudo: bytes) -> str:
 
 
 def ler_foto(nome_arq: str) -> Optional[bytes]:
-    """Lê bytes da foto a partir do Firebase Storage ou do disco local."""
+    """Lê bytes da foto a partir do Supabase Storage, Firebase Storage ou disco local."""
     if not NOME_ARQUIVO_SEGURO.fullmatch(nome_arq or ""):
         return None
+
+    sb = _supabase_cfg()
+    if sb:
+        url, key, bucket = sb
+        resp = _http().get(
+            f"{url}/storage/v1/object/{bucket}/{nome_arq}",
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+        )
+        if resp.status_code == 200:
+            return resp.content
 
     bucket = _obter_bucket_firebase()
     if bucket is not None:
@@ -103,6 +154,17 @@ def remover_foto(foto_url: Optional[str]) -> None:
     nome_arq = Path(foto_url).name
     if not NOME_ARQUIVO_SEGURO.fullmatch(nome_arq):
         return
+
+    sb = _supabase_cfg()
+    if sb:
+        url, key, bucket = sb
+        try:
+            _http().delete(
+                f"{url}/storage/v1/object/{bucket}/{nome_arq}",
+                headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            )
+        except Exception:
+            pass
 
     bucket = _obter_bucket_firebase()
     if bucket is not None:

@@ -22,20 +22,22 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 
 - **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com **Perfis de Acesso** (**Produção** sem senha com 3 abas operacionais e **Patroa** protegido por PIN com todas as **5 abas**: **Produção**, **Encomendas**, **Catálogo**, **Resumo** e **Bruna**).
 - **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:${PORT:-8000}`) em `src/app.py`, camada de persistência em `src/db.py`, armazenamento de fotos em `src/storage.py` e módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
-- **Banco de Dados (Nuvem + Fallback Local):**
-  - **Firebase Cloud Firestore** (`FirestoreStore` em `src/db.py`): ativado automaticamente no **Google Cloud Run** (via Application Default Credentials, sem arquivo JSON) ou localmente quando `GOOGLE_APPLICATION_CREDENTIALS` / `FIREBASE_CREDENTIALS_JSON` estiver configurado.
-  - **Fallback SQLite local** (`SQLiteStore` em `dados/padaria.db`, modo WAL + backups diários rotativos em `backups/`): usado automaticamente no computador local quando não houver credenciais do Firebase configuradas.
-  - Em ambos os bancos, o catálogo inicial de **59 produtos** de `dados/catalogo_base.json` é populado automaticamente caso a coleção/tabela `produtos` esteja vazia, sempre com contagem estrita em **unidades e telas (zero uso de kg)** e armazenando apenas `foto_url` leve (sem binários pesados no banco).
+- **Banco de Dados (Nuvem Gratuita + Alternativa Firestore + Fallback Local):**
+  - **Supabase — PostgreSQL via PostgREST HTTPS** (`SupabaseStore` em `src/db.py`, **opção principal 100% gratuita sem cartão de crédito**): ativado automaticamente quando `SUPABASE_URL` e `SUPABASE_SERVICE_KEY` estiverem configurados; schema completo em `supabase_schema.sql` (com RLS ativado para proteger contra acesso público `anon`).
+  - **Firebase Cloud Firestore** (`FirestoreStore` em `src/db.py`, alternativa opcional): ativado quando não houver Supabase e houver credenciais do Firebase (`GOOGLE_APPLICATION_CREDENTIALS`, `FIREBASE_CREDENTIALS_JSON` ou ADC no Cloud Run).
+  - **Fallback SQLite local** (`SQLiteStore` em `dados/padaria.db`, modo WAL + backups diários rotativos em `backups/`): usado automaticamente no computador local quando nenhum banco em nuvem estiver configurado.
+  - Em todos os bancos, o catálogo inicial de **59 produtos** de `dados/catalogo_base.json` é populado automaticamente caso a tabela/coleção `produtos` esteja vazia, sempre com contagem estrita em **unidades e telas (zero uso de kg)** e armazenando apenas `foto_url` leve (sem binários pesados no banco).
 - **Armazenamento de Fotos (`src/storage.py`):**
-  - **Firebase Storage** quando `FIREBASE_STORAGE_BUCKET` está configurado (servido via proxy `/fotos-produtos/{arquivo}` com cache longo, mantendo o bucket privado);
+  - **Supabase Storage** (bucket privado `fotos-produtos` via REST HTTPS) quando `SUPABASE_URL` e `SUPABASE_SERVICE_KEY` estão configurados — servido pelo proxy `/fotos-produtos/{arquivo}` com cache longo;
+  - **Firebase Storage** quando `FIREBASE_STORAGE_BUCKET` está configurado;
   - **Fallback local** em `dados/fotos_produtos/` quando rodando sem bucket na nuvem.
-- **Deploy em Nuvem (Google Cloud Run):** pronto para publicação via `Dockerfile` (Python 3.12-slim, usuário não-root, fuso `America/Sao_Paulo`, porta dinâmica `$PORT`) + `.dockerignore` + script `./deploy_cloudrun.sh` (região `southamerica-east1` — São Paulo).
+- **Deploy em Nuvem Gratuito sem Cartão (Render + Supabase):** pronto para publicação via `render.yaml` + `Dockerfile` (Python 3.12-slim, usuário não-root, fuso `America/Sao_Paulo`, porta dinâmica `$PORT`, health check `/api/health`). Também mantém suporte ao Google Cloud Run via `./deploy_cloudrun.sh`.
 - **Segredos e Variáveis de Ambiente (`.env`, bloqueado no `.gitignore`):**
   - `GEMINI_API_KEY` — chave da API do Google Gemini (usada pela Bruna);
-  - `FIREBASE_PROJECT_ID` — ID do projeto no Firebase / Google Cloud;
-  - `FIREBASE_STORAGE_BUCKET` — bucket do Firebase Storage para fotos dos produtos e da Bruna (ex.: `seu-projeto.firebasestorage.app`);
-  - `GOOGLE_APPLICATION_CREDENTIALS` — caminho local para o JSON da conta de serviço *(não necessário no Cloud Run, que usa ADC automático)*;
-  - `USE_FIRESTORE=true` — força o uso de Firestore via ADC no Cloud Run.
+  - `SUPABASE_URL` — Project URL do projeto no Supabase (ex.: `https://xxxx.supabase.co`);
+  - `SUPABASE_SERVICE_KEY` — chave `service_role` do Supabase (uso exclusivo no servidor, nunca exposta no navegador);
+  - `SUPABASE_STORAGE_BUCKET` — nome do bucket privado de fotos no Supabase Storage (padrão: `fotos-produtos`);
+  - *(Alternativa opcional Firebase)* `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET`, `GOOGLE_APPLICATION_CREDENTIALS`, `FIREBASE_CREDENTIALS_JSON`, `USE_FIRESTORE`.
   - Arquivos JSON de credenciais (`*firebase-adminsdk*.json`, `serviceAccount*.json`, `credenciais/`, etc.) também estão bloqueados no `.gitignore` e `.dockerignore`.
 
 ### Como Executar o Servidor Local
@@ -89,10 +91,10 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 
 ## 4. Estrutura Técnica Atual
 
-### Persistência Dual: Firebase Cloud Firestore e SQLite (`src/db.py`)
-O endpoint `GET /api/health` informa o banco ativo no campo `banco.backend` (`"firestore"` ou `"sqlite"`).
+### Persistência Unificada: Supabase, Cloud Firestore e SQLite (`src/db.py`)
+O endpoint `GET /api/health` informa o banco ativo no campo `banco.backend` (`"supabase"`, `"firestore"` ou `"sqlite"`) e o armazenamento de fotos em `storage.modo` (`"supabase-storage"`, `"firebase-storage"` ou `"local"`).
 
-#### Coleções no Cloud Firestore (equivalentes às tabelas SQLite)
+#### Tabelas no Supabase (`supabase_schema.sql`) / Coleções no Firestore / SQLite
 - **`produtos/{produto_id}`**: `id`, `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `foto_url` (URL/caminho leve opcional), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
 - **`producao_diaria/{data}__{produto_id}`**: `id`, `data` (`AAAA-MM-DD`), `produto_id`, `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `pronto`, `updated_at` — consolida e soma automaticamente as fornadas do mesmo dia em unidades e telas.
 - **`fornadas/{fornada_id}`**: `id`, `data`, `produto_id`, `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em`.
@@ -170,9 +172,11 @@ Projeto Padaria/
 ├── .gitignore                       # Bloqueia referencias/, .env, JSONs de credenciais Firebase, padaria.db, backups/, .venv/
 ├── .venv/                           # Ambiente virtual Python (ignorado no Git)
 ├── DOCUMENTACAO.md                  # Documento vivo do projeto
-├── Dockerfile                       # Imagem leve Python 3.12-slim pronta para Google Cloud Run (TZ São Paulo)
-├── deploy_cloudrun.sh               # Script de deploy em 1 comando para o Google Cloud Run (São Paulo)
-├── requirements.txt                 # Dependências Python (fastapi, uvicorn, python-multipart, google-genai, python-dotenv, pillow, firebase-admin)
+├── Dockerfile                       # Imagem leve Python 3.12-slim pronta para Render / Cloud Run (TZ São Paulo)
+├── render.yaml                      # Blueprint de deploy 100% gratuito no Render (Docker + /api/health)
+├── supabase_schema.sql              # Esquema PostgreSQL + RLS + bucket fotos-produtos no Supabase
+├── deploy_cloudrun.sh               # Script opcional de deploy para Google Cloud Run (São Paulo)
+├── requirements.txt                 # Dependências Python (fastapi, uvicorn, httpx, python-multipart, google-genai, python-dotenv, pillow, firebase-admin)
 ├── backups/                         # Backups diários rotativos do SQLite (ignorado no Git)
 ├── dados/
 │   ├── catalogo_base.json           # Catálogo base com os 59 produtos
@@ -183,8 +187,8 @@ Projeto Padaria/
 │   └── identidade/                  # Referências de identidade visual (ignorado no Git)
 └── src/
     ├── app.py                       # Backend FastAPI (rotas REST, proxy de fotos, porta dinâmica PORT)
-    ├── db.py                        # Camada de persistência dual: Firebase Cloud Firestore (ADC/JSON) + fallback SQLite
-    ├── storage.py                   # Armazenamento de fotos: Firebase Storage + fallback pasta local
+    ├── db.py                        # Camada de persistência: Supabase (PostgREST HTTPS) -> Firestore -> fallback SQLite
+    ├── storage.py                   # Armazenamento de fotos: Supabase Storage -> Firebase Storage -> fallback pasta local
     ├── ia.py                        # Integração Gemini API (chat, comandos JSON e leitura de fotos)
     └── static/
         ├── index.html               # Interface mobile-first com 5 abas e logo oficial
@@ -199,6 +203,12 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Suporte Completo ao Supabase (Banco + Storage) e Deploy Gratuito no Render (Sem Cartão)
+- Criado `supabase_schema.sql` com as 8 tabelas PostgreSQL equivalentes (`produtos`, `producao_diaria`, `fornadas`, `encomendas_avulsas`, `empresas_recorrentes`, `cronogramas_diarios`, `config_ia`, `config_sistema`), Row Level Security (RLS) ativado contra acesso público `anon` e criação automática do bucket privado `fotos-produtos`.
+- Implementado `SupabaseStore` em `src/db.py` via PostgREST HTTPS (`httpx`), priorizando automaticamente **Supabase -> Cloud Firestore -> SQLite local**, com carga inicial dos 59 produtos, soma de fornadas em unidades e telas (zero kg), Desfazer, encomendas/empresas, estatísticas e configurações de IA/Alarme/PIN.
+- Adicionado suporte ao **Supabase Storage** em `src/storage.py` (upload/leitura/remoção HTTPS no bucket privado `fotos-produtos`), mantendo fallback para Firebase Storage e pasta local.
+- Criado `render.yaml` para deploy 100% gratuito no Render (`runtime: docker`, `plan: free`, `healthCheckPath: /api/health`), adicionado `httpx` explícito em `requirements.txt` e atualizado `.env.example`.
 
 ### 2026-12-03 — Deploy Google Cloud Run + Firebase Storage para Fotos
 - Criados `Dockerfile` (Python 3.12-slim, fuso `America/Sao_Paulo`, porta dinâmica `$PORT`, usuário não-root), `.dockerignore` e `deploy_cloudrun.sh` (deploy em `southamerica-east1` — São Paulo).
