@@ -20,7 +20,7 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 
 ## 2. Arquitetura e Uso
 
-- **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com barra inferior fixa de **4 abas** (**Produção**, **Catálogo**, **Resumo** e **Bruna**).
+- **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com barra inferior fixa de **5 abas** (**Produção**, **Encomendas**, **Catálogo**, **Resumo** e **Bruna**).
 - **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:8000`) em `src/app.py` + módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
 - **Banco de Dados:** **SQLite local** em `dados/padaria.db` (modo WAL, chaves estrangeiras ativas), inicializado automaticamente com os **59 produtos** de `dados/catalogo_base.json`.
 - **Backups Rotativos:** Cópias diárias automáticas e seguras (via API `sqlite3.Connection.backup`) em `backups/padaria_AAAA-MM-DD.db`, com retenção rotativa dos últimos **30 dias**.
@@ -50,10 +50,11 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 - **Soma automática de fornadas:** novas fornadas lançadas no mesmo dia somam automaticamente ao total já registrado do item.
 - **Fotos dos produtos:** cada produto do catálogo pode receber uma foto (tirada na hora pela câmera ou da galeria), otimizada automaticamente para `480×480` JPEG em `dados/fotos_produtos/` e exibida nos cards da **Produção**, **+ Produtos do Dia**, **Catálogo**, **Modal de Fornada** e **Resumo**.
 
-### Módulo 2 — Encomendas (Cruzando Avulsas + Empresas) *(Etapa 2 — Pendente)*
-- **Talão Avulso:** cadastro manual ou por foto do talão padrão da padaria com `Nome`, `Endereço`, `Telefone`, `Data`, `Horário`, `Produtos / Quantidades`, `Valor total`, `Valor de entrada` e `Status de pagamento` (`Pago`, `Entrada paga` ou `Pagar na retirada`).
-- **Cronograma Recorrente de Empresa (ex.: Tindolelé):** cadastro único do cliente fixo com produto e horário padrão + grade dos dias do mês (quantidade inteira ou `NÃO`) via foto do bilhete ou toque direto.
-- **Visão unificada do dia:** cruzamento automático das encomendas avulsas e da cota diária das empresas recorrentes diretamente na tela inicial do dia.
+### Módulo 2 — Encomendas (Cruzando Avulsas + Empresas por Ordem de Importância) *(Implementado na aba Encomendas)*
+- **Agenda em Ordem de Importância (`Por Importância`):** ordenação automática combinando **pendentes primeiro > atrasadas > hoje > prioridade (`Alta`, `Normal`, `Baixa`) > data > horário mais cedo**, com filtros rápidos (*Ativas*, *Só Hoje*, *Urgentes*, *Entregues*), badge de pendentes na barra inferior e ações de 1 toque (**✓ Entregue**, **💰 Pago**, **🔴 Alta**, **Editar** e **🗑**).
+- **Talão Avulso (`+ Novo Talão` ou `📷 Talão`):** cadastro manual ou por leitura de foto via Bruna (Gemini) com `Nome`, `Endereço`, `Telefone`, `Data`, `Horário`, `Prioridade`, múltiplos `Produtos / Quantidades`, `Valor total`, `Valor de entrada`, `Status de pagamento` (`Pago`, `Entrada paga` ou `Pagar na retirada`) e `Observações`.
+- **Cronograma Recorrente de Empresa (`Empresas Fixas` — modelo Tindolelé):** cadastro único do cliente fixo com produto padrão, horário padrão e prioridade + grade mensal dos dias (`1..31`) aceitando quantidade inteira ou **`NÃO`** (via toque direto ou **`📷 Ler Foto do Bilhete Mensal`**).
+- **Visão unificada do dia:** banner automático **"Encomendas do Dia"** no topo da aba **Produção**, cruzando talões avulsos e cotas diárias das empresas recorrentes na data selecionada.
 
 ### Módulo 3 — Estatísticas e Raio-X de Saída *(Implementado na aba Resumo)*
 Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
@@ -80,6 +81,9 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 - **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`**.
 - **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico sincronizado com `producao_diaria`.
 - **`config_ia`**: `id` (PK fixo `1`), `nome`, `papel`, `personalidade`, `atualizado_em` — armazena a identidade e o texto de personalização da IA (**Bruna**, dona da Panificadora São Pedro).
+- **`encomendas_avulsas`**: `id` (PK), `nome`, `endereco`, `telefone`, `data`, `horario`, `itens_json`, `valor_total`, `valor_entrada`, `status_pagamento`, `prioridade`, `observacoes`, `concluida`, `criado_em`, `atualizado_em`.
+- **`empresas_recorrentes`**: `id` (PK), `nome`, `produto_id` (FK), `produto_nome`, `horario_padrao`, `prioridade`, `observacoes`, `ativo`, `criado_em`, `atualizado_em`.
+- **`cronogramas_diarios`**: `id` (PK), `empresa_id` (FK), `data`, `quantidade`, `sem_entrega` (`1` = `"NÃO"`), `concluida`, `updated_at` — índice único `(empresa_id, data)`.
 
 ### Endpoints REST (`src/app.py`)
 - `GET /` | `GET /manifest.json` | `GET /api/health`
@@ -95,12 +99,18 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
   - `GET /api/resumo/{data}`
   - `GET /api/estatisticas?mes=AAAA-MM&data_ref=AAAA-MM-DD`
   - `GET /api/backups`
+- **Encomendas (Talões + Empresas Fixas):**
+  - `GET /api/encomendas/agenda?data_ref=AAAA-MM-DD&filtro=ativas|hoje|urgentes|concluidas` (unificado em ordem de importância)
+  - `GET /api/encomendas/dia/{data}` (cruzamento do dia na aba Produção)
+  - `POST /api/encomendas/avulsas` | `PUT /api/encomendas/avulsas/{id}` | `PATCH /api/encomendas/avulsas/{id}/rapido` | `DELETE /api/encomendas/avulsas/{id}`
+  - `GET /api/empresas` | `POST /api/empresas` | `PUT /api/empresas/{id}` | `DELETE /api/empresas/{id}`
+  - `GET /api/empresas/{id}/grade?mes=AAAA-MM` | `PUT /api/empresas/{id}/grade/{data}` | `POST /api/empresas/{id}/grade/lote`
 - **IA (Bruna / Gemini):**
   - `GET /api/ia/status`
   - `GET /api/ia/config` | `PUT /api/ia/config` | `POST /api/ia/config/restaurar`
   - `POST /api/ia/chat`
-  - `POST /api/ia/ler-foto`
-  - `POST /api/ia/aplicar-foto`
+  - `POST /api/ia/ler-foto` | `POST /api/ia/aplicar-foto`
+  - `POST /api/ia/ler-talao` | `POST /api/ia/ler-cronograma`
 
 ---
 
@@ -111,16 +121,17 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
   - [x] SQLite local (`dados/padaria.db`) com importação automática dos 59 produtos de `dados/catalogo_base.json`
   - [x] Backups diários rotativos automáticos em `backups/` (retenção de 30 dias)
   - [x] Interface mobile-first com lançamento rápido (`+1 tela`, atalhos de un/tela), exclusão fácil com Desfazer, Catálogo e Resumo copiável
-- [ ] **Etapa 2 — Encomendas (Talão Avulso + Cronograma Recorrente de Empresas):**
-  - [ ] Cadastro e gestão de Talões Avulsos (`Pago`, `Entrada paga`, `Pagar na retirada`)
-  - [ ] Cadastro único e grade mensal de Cronogramas Recorrentes (ex.: Tindolelé)
-  - [ ] Visão unificada cruzando avulsas + empresas na tela inicial do dia
+- [x] **Etapa 2 — Encomendas (Talão Avulso + Cronograma Recorrente de Empresas):**
+  - [x] Aba **Encomendas** com ordenação automática por **Ordem de Importância** (pendentes > atrasadas > hoje > prioridade Alta/Normal/Baixa > horário) e filtros rápidos
+  - [x] Cadastro e gestão de Talões Avulsos (`Pago`, `Entrada paga`, `Pagar na retirada`) + leitura por foto via Bruna (`POST /api/ia/ler-talao`)
+  - [x] Cadastro único e grade mensal de Empresas Fixas (modelo Tindolelé, quantidade ou `NÃO`) + leitura por foto do bilhete (`POST /api/ia/ler-cronograma`)
+  - [x] Visão unificada cruzando avulsas + empresas no banner da aba **Produção** e badge de pendentes na barra inferior
 - [x] **Etapa 3 — Estatísticas e Mapa de Calor:**
   - [x] Mapa de calor mensal clicável, volume por dia da semana, média histórica do dia da semana atual, ranking + frequência mensal + tendência (*Subindo*, *Estável*, *Caindo*) e divisão Balcão vs. Encomenda
 - [x] **Etapa 4 — Integração Gemini API (leitura de fotos, comandos e cálculos sob demanda):**
   - [x] Cliente `google-genai` (`gemini-3.5-flash-lite` + fallback) lendo `GEMINI_API_KEY` do `.env`
   - [x] Aba **IA** para conversa, cálculos rápidos e comandos no sistema com botão **Desfazer**
-  - [x] Leitura de foto da folha de produção (`📷 Foto`) com revisão e correção em 1 toque *(leitura de talões e grades de empresas será estendida junto à Etapa 2)*
+  - [x] Leitura de fotos (folha de produção, talão avulso e grade mensal recorrente) com revisão e correção em 1 toque
 
 ---
 
@@ -158,6 +169,11 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Conclusão da Etapa 2: Aba Encomendas (Ordem de Importância + Empresas Fixas)
+- Adicionadas tabelas `encomendas_avulsas`, `empresas_recorrentes` e `cronogramas_diarios` no SQLite (`src/app.py`).
+- Implementada a aba **Encomendas** (5ª aba fixa com badge de pendentes de hoje) com sub-abas **Por Importância** e **Empresas Fixas** (modelo Tindolelé), ações de 1 toque (**✓ Entregue**, **💰 Pago**, **🔴 Alta**, **Editar**, **🗑**) e cruzamento automático no banner **"Encomendas do Dia"** dentro da aba **Produção**.
+- Adicionada leitura de fotos via Gemini (`src/ia.py`) para **Talão Avulso** (`/api/ia/ler-talao`) e **Bilhete Mensal de Empresa** (`/api/ia/ler-cronograma`), validada nas imagens reais em `referencias/formularios/`.
 
 ### 2026-12-03 — Personalidade da IA "Bruna" + Sub-aba Personalizar
 - Adicionada tabela `config_ia` no SQLite iniciando com **Bruna — Dona da Panificadora São Pedro** e personalidade padrão acolhedora e prática.

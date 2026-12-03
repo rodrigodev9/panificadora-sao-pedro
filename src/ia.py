@@ -296,3 +296,154 @@ Retorne APENAS um JSON válido neste formato exato:
         ).strip(),
         "itens": itens_limpos,
     }
+
+
+def ler_foto_talao(imagem_bytes: bytes, data_padrao: str) -> dict[str, Any]:
+    """Lê foto de um Talão Avulso de Encomenda da Panificadora São Pedro."""
+    client = _criar_cliente()
+    from google.genai import types
+    from PIL import Image, ImageOps
+
+    imagem = Image.open(io.BytesIO(imagem_bytes))
+    imagem = ImageOps.exif_transpose(imagem)
+
+    prompt = f"""Leia esta foto de um Talão de Encomenda manuscrito da Panificadora São Pedro.
+Extraia TODOS os campos preenchidos com precisão.
+- Data padrão caso esteja ilegível ou sem ano: use o ano de {data_padrao[:4]} e formato AAAA-MM-DD.
+- Horário no formato HH:MM quando possível (ex.: "7h" -> "07:00", "14h30" -> "14:30").
+- Status de pagamento DEVE ser um destes valores exatos:
+  - "pago" (se estiver escrito pago, quitado, etc.)
+  - "entrada_paga" (se houver valor de entrada/sinal pago)
+  - "pagar_na_retirada" (padrão quando não pago)
+- Extraia todos os produtos e suas quantidades em "itens" (ex.: "30 pães cachorro quente" -> {{"nome": "Pão de Cachorro Quente", "quantidade": 30}}).
+
+Retorne APENAS um JSON válido neste formato exato:
+{{
+  "nome": "Nome do cliente",
+  "endereco": "",
+  "telefone": "",
+  "data": "{data_padrao}",
+  "horario": "07:00",
+  "valor_total": 0.0,
+  "valor_entrada": 0.0,
+  "status_pagamento": "pagar_na_retirada",
+  "itens": [
+    {{"nome": "Nome do produto", "quantidade": 10}}
+  ],
+  "observacoes": ""
+}}"""
+
+    resp, _ = _gerar_com_fallback(
+        client,
+        contents=[imagem, prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.1,
+        ),
+    )
+    dados = _extrair_json(resp.text or "{}")
+
+    status = dados.get("status_pagamento")
+    if status not in ("pago", "entrada_paga", "pagar_na_retirada"):
+        status = "pagar_na_retirada"
+
+    itens_limpos = []
+    for it in dados.get("itens") or []:
+        if not isinstance(it, dict):
+            continue
+        nome_it = str(it.get("nome") or "").strip()
+        if not nome_it:
+            continue
+        try:
+            qtd = int(it.get("quantidade") or 1)
+        except (TypeError, ValueError):
+            qtd = 1
+        itens_limpos.append({"nome": nome_it, "quantidade": max(1, qtd)})
+
+    def _to_float(val: Any) -> float:
+        try:
+            if isinstance(val, str):
+                val = val.replace("R$", "").replace(".", "").replace(",", ".").strip()
+            return max(0.0, float(val or 0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    return {
+        "nome": str(dados.get("nome") or "").strip(),
+        "endereco": str(dados.get("endereco") or "").strip(),
+        "telefone": str(dados.get("telefone") or "").strip(),
+        "data": str(dados.get("data") or data_padrao).strip(),
+        "horario": str(dados.get("horario") or "").strip(),
+        "valor_total": _to_float(dados.get("valor_total")),
+        "valor_entrada": _to_float(dados.get("valor_entrada")),
+        "status_pagamento": status,
+        "itens": itens_limpos,
+        "observacoes": str(dados.get("observacoes") or "").strip(),
+    }
+
+
+def ler_foto_cronograma(imagem_bytes: bytes) -> dict[str, Any]:
+    """Lê foto de bilhete/grade mensal recorrente de empresa (modelo Tindolelé)."""
+    client = _criar_cliente()
+    from google.genai import types
+    from PIL import Image, ImageOps
+
+    imagem = Image.open(io.BytesIO(imagem_bytes))
+    imagem = ImageOps.exif_transpose(imagem)
+
+    prompt = """Leia esta foto de um bilhete/cronograma mensal de encomendas recorrentes de uma empresa (exemplo: Tindolelé).
+Normalmente cada linha tem o número do dia do mês seguido da quantidade (ex.: "1 - 70", "3 - 50") ou "NÃO" quando não há entrega naquele dia (ex.: "2 - NÃO").
+
+Retorne APENAS um JSON válido neste formato exato:
+{
+  "empresa": "Nome da empresa se estiver visível",
+  "dias": [
+    {"dia": 1, "quantidade": 70, "sem_entrega": false},
+    {"dia": 2, "quantidade": null, "sem_entrega": true}
+  ]
+}"""
+
+    resp, _ = _gerar_com_fallback(
+        client,
+        contents=[imagem, prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.1,
+        ),
+    )
+    dados = _extrair_json(resp.text or "{}")
+
+    dias_limpos = []
+    vistos = set()
+    for d in dados.get("dias") or []:
+        if not isinstance(d, dict):
+            continue
+        try:
+            dia_num = int(d.get("dia"))
+        except (TypeError, ValueError):
+            continue
+        if not (1 <= dia_num <= 31) or dia_num in vistos:
+            continue
+        vistos.add(dia_num)
+        sem_entrega = bool(d.get("sem_entrega"))
+        qtd = d.get("quantidade")
+        if sem_entrega:
+            qtd_final = None
+        else:
+            try:
+                qtd_final = int(qtd)
+                if qtd_final <= 0:
+                    sem_entrega = True
+                    qtd_final = None
+            except (TypeError, ValueError):
+                sem_entrega = True
+                qtd_final = None
+        dias_limpos.append(
+            {"dia": dia_num, "quantidade": qtd_final, "sem_entrega": sem_entrega}
+        )
+
+    dias_limpos.sort(key=lambda x: x["dia"])
+    return {
+        "empresa": str(dados.get("empresa") or "").strip(),
+        "dias": dias_limpos,
+    }

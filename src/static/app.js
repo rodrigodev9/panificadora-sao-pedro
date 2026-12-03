@@ -15,12 +15,20 @@
   const state = {
     tab: "producao",
     resumoView: "dia", // "dia" | "estatisticas"
+    encView: "agenda", // "agenda" | "empresas"
+    encFiltro: "ativas",
     iaView: "chat",    // "chat" | "config"
     dataSelecionada: hojeLocalISO(),
     mesEstatisticas: hojeLocalISO().slice(0, 7),
+    mesGradeEmpresa: hojeLocalISO().slice(0, 7),
     catalogo: [],
     categorias: [],
     producao: null,
+    encomendasDia: null,
+    agendaEncomendas: null,
+    empresas: [],
+    empresaSelecionadaId: null,
+    gradeEmpresaAtual: null,
     resumo: null,
     estatisticas: null,
 
@@ -43,6 +51,14 @@
     prodFotoArquivoPendente: null,
     prodFotoPreviewObjectUrl: null,
     prodRemoverFotoPendente: false,
+
+    // Modal Encomenda / Empresa / Dia Grade
+    encPrioridade: "normal",
+    encStatusPagamento: "pagar_na_retirada",
+    confirmarExcluirEncArmado: false,
+    empPrioridade: "alta",
+    confirmarExcluirEmpArmado: false,
+    diaGradeEditando: null,
 
     // IA
     iaHistorico: [],
@@ -182,11 +198,49 @@
   }
 
   async function carregarProducao() {
-    state.producao = await apiFetch(`/api/producao/${state.dataSelecionada}`);
+    const [prod, encDia] = await Promise.all([
+      apiFetch(`/api/producao/${state.dataSelecionada}`),
+      apiFetch(`/api/encomendas/dia/${state.dataSelecionada}`),
+    ]);
+    state.producao = prod;
+    state.encomendasDia = encDia;
     renderProducao();
+    renderBannerEncomendasDia();
+    atualizarBadgeEncomendasNav();
     if (!document.getElementById("modal-seletor").classList.contains("hidden")) {
       renderSeletor();
     }
+  }
+
+  async function carregarAgendaEncomendas() {
+    state.agendaEncomendas = await apiFetch(
+      `/api/encomendas/agenda?data_ref=${encodeURIComponent(state.dataSelecionada)}&filtro=${encodeURIComponent(state.encFiltro)}`
+    );
+    renderAgendaEncomendas();
+    atualizarBadgeEncomendasNav();
+  }
+
+  async function carregarEmpresas() {
+    const resp = await apiFetch("/api/empresas");
+    state.empresas = resp.empresas || [];
+    renderListaEmpresas();
+    if (state.empresaSelecionadaId) {
+      const existe = state.empresas.some((e) => e.id === state.empresaSelecionadaId);
+      if (existe) {
+        await carregarGradeEmpresa(state.empresaSelecionadaId);
+      } else {
+        state.empresaSelecionadaId = null;
+        document.getElementById("painel-grade-empresa").classList.add("hidden");
+      }
+    }
+  }
+
+  async function carregarGradeEmpresa(empresaId) {
+    state.empresaSelecionadaId = empresaId;
+    state.gradeEmpresaAtual = await apiFetch(
+      `/api/empresas/${empresaId}/grade?mes=${encodeURIComponent(state.mesGradeEmpresa)}`
+    );
+    renderGradeEmpresa();
   }
 
   async function carregarResumo() {
@@ -323,6 +377,12 @@
     atualizarCabecalhoData();
     if (state.tab === "producao") {
       await carregarProducao();
+    } else if (state.tab === "encomendas") {
+      if (state.encView === "empresas") {
+        await carregarEmpresas();
+      } else {
+        await carregarAgendaEncomendas();
+      }
     } else if (state.tab === "catalogo") {
       await carregarCatalogo();
       renderCatalogo();
@@ -931,6 +991,13 @@
     dl.innerHTML = state.categorias
       .map((cat) => `<option value="${escapeHtml(cat)}"></option>`)
       .join("");
+    const dlProd = document.getElementById("datalist-produtos-nomes");
+    if (dlProd) {
+      dlProd.innerHTML = state.catalogo
+        .filter((p) => p.ativo)
+        .map((p) => `<option value="${escapeHtml(p.nome)}"></option>`)
+        .join("");
+    }
   }
 
   function renderCatalogo() {
@@ -1154,6 +1221,539 @@
       renderCatalogo();
       fecharModal("modal-produto");
       showToast(`${resp.nome} excluído do catálogo.`, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Módulo 2: Encomendas (Ordem de Importância + Empresas Fixas)
+  // -------------------------------------------------------------------------
+
+  function formatarReais(valor) {
+    return Number(valor || 0).toLocaleString("pt-BR", {
+      style: "currency",
+      currency: "BRL",
+    });
+  }
+
+  function formatarDataCurtaBR(iso) {
+    if (!iso || !iso.includes("-")) return iso || "";
+    const [, m, d] = iso.split("-");
+    return `${d}/${m}`;
+  }
+
+  function rotuloPrioridade(prio) {
+    if (prio === "alta") return "🔴 Alta";
+    if (prio === "baixa") return "⚪ Baixa";
+    return "🟡 Normal";
+  }
+
+  function rotuloPagamento(status) {
+    if (status === "pago") return "✓ Pago";
+    if (status === "entrada_paga") return "Entrada paga";
+    return "Pagar na retirada";
+  }
+
+  function atualizarBadgeEncomendasNav() {
+    const badge = document.getElementById("badge-encomendas-nav");
+    if (!badge) return;
+    const pendentes =
+      state.agendaEncomendas?.contadores?.pendentes_hoje ??
+      state.encomendasDia?.pendentes ??
+      0;
+    badge.textContent = String(pendentes);
+    badge.classList.toggle("hidden", pendentes <= 0);
+  }
+
+  function renderBannerEncomendasDia() {
+    const box = document.getElementById("banner-encomendas-dia");
+    const lista = document.getElementById("banner-enc-lista");
+    const titulo = document.getElementById("banner-enc-titulo");
+    const dados = state.encomendasDia;
+
+    if (!dados || !dados.encomendas.length) {
+      box.classList.add("hidden");
+      return;
+    }
+
+    box.classList.remove("hidden");
+    titulo.textContent = `Encomendas do Dia (${dados.pendentes} pendente${dados.pendentes === 1 ? "" : "s"} • ${dados.total_unidades} un)`;
+
+    lista.innerHTML = dados.encomendas
+      .slice(0, 4)
+      .map((enc) => {
+        const resumoItens = enc.itens
+          .map((it) => `${it.quantidade}× ${it.nome}`)
+          .join(", ");
+        const hora = enc.horario ? `${enc.horario} • ` : "";
+        const selo = enc.concluida
+          ? `<span class="tag tag-pago">Entregue</span>`
+          : `<span class="tag ${enc.prioridade === "alta" ? "tag-prio-alta" : "tag-prio-normal"}">${rotuloPrioridade(enc.prioridade)}</span>`;
+        return `
+          <div class="banner-enc-row">
+            <div class="prod-info">
+              <strong>${escapeHtml(hora + enc.nome)}</strong>
+              <div class="qty-sub">${escapeHtml(resumoItens)}</div>
+            </div>
+            ${selo}
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  async function mudarSubtabEncomendas(view) {
+    state.encView = view;
+    document.getElementById("subtab-enc-agenda").classList.toggle("active", view === "agenda");
+    document.getElementById("subtab-enc-empresas").classList.toggle("active", view === "empresas");
+    document.getElementById("view-enc-agenda").classList.toggle("hidden", view !== "agenda");
+    document.getElementById("view-enc-empresas").classList.toggle("hidden", view !== "empresas");
+    if (view === "empresas") {
+      await carregarEmpresas();
+    } else {
+      await carregarAgendaEncomendas();
+    }
+  }
+
+  function renderAgendaEncomendas() {
+    const agenda = state.agendaEncomendas;
+    const listaEl = document.getElementById("lista-encomendas");
+    if (!agenda) return;
+
+    const c = agenda.contadores;
+    document.querySelectorAll("[data-enc-filtro]").forEach((btn) => {
+      const f = btn.dataset.encFiltro;
+      btn.classList.toggle("active", f === state.encFiltro);
+      if (f === "ativas") btn.textContent = `Ativas (${c.total_ativas})`;
+      if (f === "hoje") btn.textContent = `Só Hoje (${c.pendentes_hoje})`;
+      if (f === "urgentes") btn.textContent = `Urgentes (${c.alta_prioridade + c.atrasadas})`;
+      if (f === "concluidas") btn.textContent = `Entregues (${c.concluidas})`;
+    });
+
+    if (!agenda.encomendas.length) {
+      listaEl.innerHTML = `
+        <div class="empty-state">
+          <h3>Nenhuma encomenda neste filtro</h3>
+          <p>Toque em <strong>+ Novo Talão</strong>, <strong>📷 Talão</strong> ou cadastre uma empresa fixa em <strong>Empresas Fixas</strong>.</p>
+        </div>
+      `;
+      return;
+    }
+
+    listaEl.innerHTML = agenda.encomendas
+      .map((enc) => {
+        const prioClass = enc.concluida
+          ? "enc-concluida"
+          : enc.prioridade === "alta"
+          ? "prio-alta"
+          : enc.prioridade === "normal"
+          ? "prio-normal"
+          : "";
+
+        const tagPrio = `<span class="tag ${enc.prioridade === "alta" ? "tag-prio-alta" : enc.prioridade === "normal" ? "tag-prio-normal" : ""}">${rotuloPrioridade(enc.prioridade)}</span>`;
+        const tagQuando = enc.atrasada
+          ? `<span class="tag tag-atrasada">ATRASADA ${formatarDataCurtaBR(enc.data)}</span>`
+          : enc.eh_hoje
+          ? `<span class="tag tag-tela">HOJE ${escapeHtml(enc.horario || "")}</span>`
+          : `<span class="tag">${formatarDataCurtaBR(enc.data)} ${escapeHtml(enc.horario || "")}</span>`;
+        const tagTipo = enc.tipo === "recorrente"
+          ? `<span class="tag tag-tela">Empresa Fixa</span>`
+          : "";
+
+        let tagPag = "";
+        if (enc.tipo === "avulsa") {
+          const clsPag =
+            enc.status_pagamento === "pago"
+              ? "tag-pago"
+              : enc.status_pagamento === "entrada_paga"
+              ? "tag-entrada"
+              : "";
+          const valTxt = enc.valor_total > 0 ? ` • ${formatarReais(enc.valor_total)}` : "";
+          tagPag = `<span class="tag ${clsPag}">${rotuloPagamento(enc.status_pagamento)}${valTxt}</span>`;
+        }
+
+        const contato = [enc.telefone, enc.endereco].filter(Boolean).join(" • ");
+        const itensHtml = enc.itens
+          .map((it) => `<div>• ${it.quantidade} × ${escapeHtml(it.nome)}</div>`)
+          .join("");
+        const obsHtml = enc.observacoes
+          ? `<div class="enc-contato">Obs.: ${escapeHtml(enc.observacoes)}</div>`
+          : "";
+
+        let acoesHtml = "";
+        if (enc.tipo === "avulsa") {
+          const btnEntregue = enc.concluida
+            ? `<button type="button" class="mini-btn" data-enc-toggle-conc="${enc.id}" data-conc="0">↩ Reabrir</button>`
+            : `<button type="button" class="mini-btn mini-btn-success" data-enc-toggle-conc="${enc.id}" data-conc="1">✓ Entregue</button>`;
+          const btnPago =
+            enc.status_pagamento !== "pago"
+              ? `<button type="button" class="mini-btn" data-enc-marcar-pago="${enc.id}">💰 Pago</button>`
+              : "";
+          const btnPrio =
+            !enc.concluida && enc.prioridade !== "alta"
+              ? `<button type="button" class="mini-btn" data-enc-subir-prio="${enc.id}">🔴 Alta</button>`
+              : "";
+          acoesHtml = `
+            ${btnEntregue}
+            ${btnPago}
+            ${btnPrio}
+            <button type="button" class="mini-btn" data-enc-editar="${enc.id}">Editar</button>
+            <button type="button" class="mini-btn mini-btn-danger" data-enc-excluir="${enc.id}">🗑</button>
+          `;
+        } else {
+          const btnEntregue = enc.concluida
+            ? `<button type="button" class="mini-btn" data-rec-conc="${enc.empresa_id}" data-rec-data="${enc.data}" data-conc="0">↩ Reabrir</button>`
+            : `<button type="button" class="mini-btn mini-btn-success" data-rec-conc="${enc.empresa_id}" data-rec-data="${enc.data}" data-conc="1">✓ Entregue</button>`;
+          acoesHtml = `
+            ${btnEntregue}
+            <button type="button" class="mini-btn" data-rec-abrir-grade="${enc.empresa_id}">Abrir Grade</button>
+          `;
+        }
+
+        return `
+          <div class="enc-card ${prioClass}">
+            <div class="enc-card-top">
+              <div class="enc-badges">
+                ${tagPrio}
+                ${tagQuando}
+                ${tagTipo}
+              </div>
+              ${tagPag}
+            </div>
+            <div>
+              <p class="enc-cliente">${escapeHtml(enc.nome)}</p>
+              ${contato ? `<div class="enc-contato">${escapeHtml(contato)}</div>` : ""}
+            </div>
+            <div class="enc-itens-lista">${itensHtml}</div>
+            ${obsHtml}
+            <div class="enc-acoes-row">${acoesHtml}</div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function definirPrioEncModal(prio) {
+    state.encPrioridade = prio;
+    document.querySelectorAll("[data-enc-prio]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.encPrio === prio);
+    });
+  }
+
+  function definirPagEncModal(pag) {
+    state.encStatusPagamento = pag;
+    document.querySelectorAll("[data-enc-pag]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.encPag === pag);
+    });
+  }
+
+  function adicionarLinhaItemEncomenda(nome = "", quantidade = "") {
+    const container = document.getElementById("enc-itens-container");
+    const row = document.createElement("div");
+    row.className = "enc-item-editor";
+    row.innerHTML = `
+      <input type="number" inputmode="numeric" min="1" class="text-input enc-item-qtd auto-select" placeholder="Qtd" value="${escapeHtml(quantidade)}" required />
+      <input type="text" list="datalist-produtos-nomes" class="text-input enc-item-nome" placeholder="Produto (ex.: Pão Hot Dog)" value="${escapeHtml(nome)}" required />
+      <button type="button" class="mini-btn mini-btn-danger enc-item-rem" aria-label="Remover item">✕</button>
+    `;
+    container.appendChild(row);
+  }
+
+  function abrirModalEncomenda(encExistente = null, prefill = null) {
+    const titulo = document.getElementById("titulo-modal-enc");
+    const btnEx = document.getElementById("btn-excluir-enc");
+    const container = document.getElementById("enc-itens-container");
+    container.innerHTML = "";
+    state.confirmarExcluirEncArmado = false;
+    btnEx.textContent = "🗑 Excluir Encomenda";
+
+    const dados = encExistente || prefill;
+    if (encExistente) {
+      titulo.textContent = "Editar Talão de Encomenda";
+      document.getElementById("enc-id").value = String(encExistente.id);
+      btnEx.classList.remove("hidden");
+    } else {
+      titulo.textContent = prefill ? "Revisar Talão Lido pela Foto" : "Novo Talão de Encomenda";
+      document.getElementById("enc-id").value = "";
+      btnEx.classList.add("hidden");
+    }
+
+    document.getElementById("enc-nome").value = dados?.nome || "";
+    document.getElementById("enc-data").value = dados?.data || state.dataSelecionada;
+    document.getElementById("enc-horario").value = dados?.horario || "";
+    document.getElementById("enc-telefone").value = dados?.telefone || "";
+    document.getElementById("enc-endereco").value = dados?.endereco || "";
+    document.getElementById("enc-valor").value = dados?.valor_total ? String(dados.valor_total) : "";
+    document.getElementById("enc-entrada").value = dados?.valor_entrada ? String(dados.valor_entrada) : "";
+    document.getElementById("enc-obs").value = dados?.observacoes || "";
+
+    definirPrioEncModal(dados?.prioridade || "normal");
+    definirPagEncModal(dados?.status_pagamento || "pagar_na_retirada");
+
+    const itens = dados?.itens?.length ? dados.itens : [{ nome: "", quantidade: "" }];
+    itens.forEach((it) => adicionarLinhaItemEncomenda(it.nome || "", it.quantidade || ""));
+
+    abrirModal("modal-encomenda");
+  }
+
+  async function salvarEncomendaModal(event) {
+    event.preventDefault();
+    const id = document.getElementById("enc-id").value.trim();
+    const rows = Array.from(document.querySelectorAll("#enc-itens-container .enc-item-editor"));
+    const itens = rows
+      .map((r) => ({
+        nome: r.querySelector(".enc-item-nome").value.trim(),
+        quantidade: parseInt(r.querySelector(".enc-item-qtd").value, 10) || 0,
+      }))
+      .filter((i) => i.nome && i.quantidade > 0);
+
+    if (!itens.length) {
+      showToast("Informe pelo menos 1 produto e quantidade.", "error");
+      return;
+    }
+
+    const payload = {
+      nome: document.getElementById("enc-nome").value.trim(),
+      data: document.getElementById("enc-data").value,
+      horario: document.getElementById("enc-horario").value.trim(),
+      telefone: document.getElementById("enc-telefone").value.trim(),
+      endereco: document.getElementById("enc-endereco").value.trim(),
+      itens,
+      valor_total: parseFloat(document.getElementById("enc-valor").value) || 0,
+      valor_entrada: parseFloat(document.getElementById("enc-entrada").value) || 0,
+      status_pagamento: state.encStatusPagamento,
+      prioridade: state.encPrioridade,
+      observacoes: document.getElementById("enc-obs").value.trim(),
+      concluida: false,
+    };
+
+    try {
+      if (id) {
+        await apiFetch(`/api/encomendas/avulsas/${id}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        showToast("Encomenda atualizada!", "success");
+      } else {
+        await apiFetch("/api/encomendas/avulsas", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        showToast("Encomenda registrada!", "success");
+      }
+      fecharModal("modal-encomenda");
+      await Promise.all([carregarAgendaEncomendas(), carregarProducao()]);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function excluirEncomendaPorId(id) {
+    try {
+      await apiFetch(`/api/encomendas/avulsas/${id}`, { method: "DELETE" });
+      fecharModal("modal-encomenda");
+      await Promise.all([carregarAgendaEncomendas(), carregarProducao()]);
+      showToast("Encomenda excluída.", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function lerFotoTalaoSelecionado(arquivo) {
+    if (!arquivo) return;
+    showToast("Bruna está lendo o talão...", "");
+    const fd = new FormData();
+    fd.append("file", arquivo);
+    fd.append("data", state.dataSelecionada);
+    try {
+      const dados = await apiFetch("/api/ia/ler-talao", { method: "POST", body: fd });
+      abrirModalEncomenda(null, dados);
+      showToast("Talão lido! Confira os dados e salve.", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  // Empresas Fixas (Cronograma Recorrente)
+  function renderListaEmpresas() {
+    const listaEl = document.getElementById("lista-empresas");
+    if (!state.empresas.length) {
+      listaEl.innerHTML = `
+        <div class="empty-state">
+          <h3>Nenhuma empresa fixa cadastrada</h3>
+          <p>Cadastre clientes recorrentes (como a <strong>Tindolelé</strong>) para controlar a grade mensal com quantidade ou <strong>NÃO</strong>.</p>
+        </div>
+      `;
+      return;
+    }
+
+    listaEl.innerHTML = state.empresas
+      .map((emp) => {
+        const ativa = emp.id === state.empresaSelecionadaId;
+        return `
+          <button type="button" class="prod-card ${ativa ? "lancado" : ""}" data-select-empresa="${emp.id}">
+            <div class="prod-info">
+              <p class="prod-nome">${escapeHtml(emp.nome)}</p>
+              <div class="prod-meta">
+                <span class="tag">${escapeHtml(emp.produto_nome)}</span>
+                ${emp.horario_padrao ? `<span class="tag tag-tela">${escapeHtml(emp.horario_padrao)}</span>` : ""}
+                <span class="tag ${emp.prioridade === "alta" ? "tag-prio-alta" : ""}">${rotuloPrioridade(emp.prioridade)}</span>
+              </div>
+            </div>
+            <div class="prod-total-col">
+              <span class="qty-badge ${ativa ? "positivo" : ""}">Grade ›</span>
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  function renderGradeEmpresa() {
+    const g = state.gradeEmpresaAtual;
+    const painel = document.getElementById("painel-grade-empresa");
+    if (!g) {
+      painel.classList.add("hidden");
+      return;
+    }
+
+    painel.classList.remove("hidden");
+    document.getElementById("grade-empresa-nome").textContent = g.empresa.nome;
+    document.getElementById("grade-empresa-sub").textContent =
+      `${g.empresa.produto_nome}${g.empresa.horario_padrao ? ` • ${g.empresa.horario_padrao}` : ""}`;
+    document.getElementById("label-grade-mes").textContent = g.mes_label;
+
+    document.getElementById("grid-grade-empresa").innerHTML = g.dias
+      .map((d) => {
+        const cls = d.sem_entrega ? "sem-entrega" : d.quantidade ? "com-qtd" : "";
+        const val = d.sem_entrega ? "NÃO" : d.quantidade ? `${d.quantidade}` : "—";
+        return `
+          <button type="button" class="grade-cell ${cls}" data-grade-dia="${d.data}" data-grade-label="${d.dia} (${d.dia_semana})">
+            <span class="grade-dia">${d.dia} ${d.dia_semana}</span>
+            <span class="grade-val">${val}</span>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  function definirPrioEmpModal(prio) {
+    state.empPrioridade = prio;
+    document.querySelectorAll("[data-emp-prio]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.empPrio === prio);
+    });
+  }
+
+  function abrirModalEmpresa(emp = null) {
+    const titulo = document.getElementById("titulo-modal-empresa");
+    const btnEx = document.getElementById("btn-excluir-empresa");
+    state.confirmarExcluirEmpArmado = false;
+    btnEx.textContent = "🗑 Excluir Empresa";
+
+    if (emp) {
+      titulo.textContent = "Editar Empresa Fixa";
+      document.getElementById("emp-id").value = String(emp.id);
+      document.getElementById("emp-nome").value = emp.nome;
+      document.getElementById("emp-produto").value = emp.produto_nome;
+      document.getElementById("emp-horario").value = emp.horario_padrao || "";
+      document.getElementById("emp-obs").value = emp.observacoes || "";
+      definirPrioEmpModal(emp.prioridade || "alta");
+      btnEx.classList.remove("hidden");
+    } else {
+      titulo.textContent = "Nova Empresa Fixa";
+      document.getElementById("emp-id").value = "";
+      document.getElementById("emp-nome").value = "";
+      document.getElementById("emp-produto").value = "";
+      document.getElementById("emp-horario").value = "07:00";
+      document.getElementById("emp-obs").value = "";
+      definirPrioEmpModal("alta");
+      btnEx.classList.add("hidden");
+    }
+    abrirModal("modal-empresa");
+  }
+
+  async function salvarEmpresaModal(event) {
+    event.preventDefault();
+    const id = document.getElementById("emp-id").value.trim();
+    const payload = {
+      nome: document.getElementById("emp-nome").value.trim(),
+      produto_nome: document.getElementById("emp-produto").value.trim(),
+      horario_padrao: document.getElementById("emp-horario").value.trim(),
+      prioridade: state.empPrioridade,
+      observacoes: document.getElementById("emp-obs").value.trim(),
+      ativo: true,
+    };
+
+    try {
+      let salva;
+      if (id) {
+        salva = await apiFetch(`/api/empresas/${id}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        showToast("Empresa atualizada!", "success");
+      } else {
+        salva = await apiFetch("/api/empresas", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        showToast("Empresa cadastrada!", "success");
+      }
+      fecharModal("modal-empresa");
+      state.empresaSelecionadaId = salva.id;
+      await carregarEmpresas();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function abrirModalDiaGrade(dataISO, label) {
+    const dia = state.gradeEmpresaAtual?.dias.find((d) => d.data === dataISO);
+    state.diaGradeEditando = dataISO;
+    document.getElementById("titulo-dia-grade").textContent =
+      `${state.gradeEmpresaAtual.empresa.nome} • Dia ${label}`;
+    document.getElementById("subtitulo-dia-grade").textContent =
+      state.gradeEmpresaAtual.empresa.produto_nome;
+    document.getElementById("input-dia-grade-qtd").value = dia?.quantidade ? String(dia.quantidade) : "";
+    abrirModal("modal-dia-grade");
+  }
+
+  async function salvarDiaGrade(opts) {
+    if (!state.empresaSelecionadaId || !state.diaGradeEditando) return;
+    try {
+      await apiFetch(
+        `/api/empresas/${state.empresaSelecionadaId}/grade/${state.diaGradeEditando}`,
+        { method: "PUT", body: JSON.stringify(opts) }
+      );
+      fecharModal("modal-dia-grade");
+      await Promise.all([carregarGradeEmpresa(state.empresaSelecionadaId), carregarProducao()]);
+      showToast("Grade atualizada!", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async function lerFotoCronogramaSelecionado(arquivo) {
+    if (!arquivo || !state.empresaSelecionadaId) return;
+    showToast("Bruna está lendo o bilhete mensal...", "");
+    const fd = new FormData();
+    fd.append("file", arquivo);
+    try {
+      const resp = await apiFetch("/api/ia/ler-cronograma", { method: "POST", body: fd });
+      if (!resp.dias?.length) {
+        showToast("Nenhum dia reconhecido na foto.", "error");
+        return;
+      }
+      const lote = await apiFetch(
+        `/api/empresas/${state.empresaSelecionadaId}/grade/lote`,
+        {
+          method: "POST",
+          body: JSON.stringify({ mes: state.mesGradeEmpresa, dias: resp.dias }),
+        }
+      );
+      await Promise.all([carregarGradeEmpresa(state.empresaSelecionadaId), carregarProducao()]);
+      showToast(`${lote.aplicados} dias preenchidos pela foto!`, "success");
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -1780,6 +2380,204 @@
       state.prodRemoverFotoPendente = true;
       prodFotoInput.value = "";
       atualizarPreviewFotoProduto(null);
+    });
+
+    // Encomendas: banner na Produção + sub-abas + filtros + ações rápidas + Empresas Fixas
+    document.getElementById("btn-ir-encomendas").addEventListener("click", () => mudarAba("encomendas"));
+
+    document.querySelectorAll("[data-enc-view]").forEach((btn) => {
+      btn.addEventListener("click", () => mudarSubtabEncomendas(btn.dataset.encView));
+    });
+    document.querySelectorAll("[data-enc-filtro]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        state.encFiltro = btn.dataset.encFiltro;
+        await carregarAgendaEncomendas();
+      });
+    });
+
+    document.getElementById("btn-nova-encomenda").addEventListener("click", () => abrirModalEncomenda(null));
+    const inputFotoTalao = document.getElementById("input-foto-talao");
+    document.getElementById("btn-foto-talao").addEventListener("click", () => inputFotoTalao.click());
+    inputFotoTalao.addEventListener("change", (e) => {
+      const arq = e.target.files?.[0];
+      e.target.value = "";
+      if (arq) lerFotoTalaoSelecionado(arq);
+    });
+
+    document.querySelectorAll("[data-enc-prio]").forEach((b) => {
+      b.addEventListener("click", () => definirPrioEncModal(b.dataset.encPrio));
+    });
+    document.querySelectorAll("[data-enc-pag]").forEach((b) => {
+      b.addEventListener("click", () => definirPagEncModal(b.dataset.encPag));
+    });
+    document.getElementById("btn-add-item-enc").addEventListener("click", () => adicionarLinhaItemEncomenda());
+    document.getElementById("enc-itens-container").addEventListener("click", (e) => {
+      const btn = e.target.closest(".enc-item-rem");
+      if (!btn) return;
+      const rows = document.querySelectorAll("#enc-itens-container .enc-item-editor");
+      if (rows.length > 1) btn.closest(".enc-item-editor").remove();
+    });
+    document.getElementById("form-encomenda").addEventListener("submit", salvarEncomendaModal);
+    document.getElementById("btn-excluir-enc").addEventListener("click", () => {
+      const id = document.getElementById("enc-id").value.trim();
+      if (!id) return;
+      const btn = document.getElementById("btn-excluir-enc");
+      if (!state.confirmarExcluirEncArmado) {
+        state.confirmarExcluirEncArmado = true;
+        btn.textContent = "Confirmar exclusão?";
+        return;
+      }
+      excluirEncomendaPorId(id);
+    });
+
+    document.getElementById("lista-encomendas").addEventListener("click", async (e) => {
+      const toggleConc = e.target.closest("[data-enc-toggle-conc]");
+      if (toggleConc) {
+        const id = toggleConc.dataset.encToggleConc;
+        const conc = toggleConc.dataset.conc === "1";
+        await apiFetch(`/api/encomendas/avulsas/${id}/rapido`, {
+          method: "PATCH",
+          body: JSON.stringify({ concluida: conc }),
+        });
+        await Promise.all([carregarAgendaEncomendas(), carregarProducao()]);
+        showToast(conc ? "Encomenda marcada como entregue!" : "Encomenda reaberta.", "success");
+        return;
+      }
+
+      const pagoBtn = e.target.closest("[data-enc-marcar-pago]");
+      if (pagoBtn) {
+        const id = pagoBtn.dataset.encMarcarPago;
+        await apiFetch(`/api/encomendas/avulsas/${id}/rapido`, {
+          method: "PATCH",
+          body: JSON.stringify({ status_pagamento: "pago" }),
+        });
+        await carregarAgendaEncomendas();
+        showToast("Pagamento marcado como Pago!", "success");
+        return;
+      }
+
+      const prioBtn = e.target.closest("[data-enc-subir-prio]");
+      if (prioBtn) {
+        const id = prioBtn.dataset.encSubirPrio;
+        await apiFetch(`/api/encomendas/avulsas/${id}/rapido`, {
+          method: "PATCH",
+          body: JSON.stringify({ prioridade: "alta" }),
+        });
+        await Promise.all([carregarAgendaEncomendas(), carregarProducao()]);
+        showToast("Prioridade alterada para Alta!", "success");
+        return;
+      }
+
+      const editBtn = e.target.closest("[data-enc-editar]");
+      if (editBtn) {
+        const id = parseInt(editBtn.dataset.encEditar, 10);
+        const enc = state.agendaEncomendas?.encomendas.find((x) => x.tipo === "avulsa" && x.id === id);
+        if (enc) abrirModalEncomenda(enc);
+        return;
+      }
+
+      const delBtn = e.target.closest("[data-enc-excluir]");
+      if (delBtn) {
+        const id = delBtn.dataset.encExcluir;
+        await excluirEncomendaPorId(id);
+        return;
+      }
+
+      const recConc = e.target.closest("[data-rec-conc]");
+      if (recConc) {
+        const empId = recConc.dataset.recConc;
+        const dt = recConc.dataset.recData;
+        const conc = recConc.dataset.conc === "1";
+        await apiFetch(`/api/empresas/${empId}/grade/${dt}`, {
+          method: "PUT",
+          body: JSON.stringify({ concluida: conc }),
+        });
+        await Promise.all([carregarAgendaEncomendas(), carregarProducao()]);
+        showToast(conc ? "Entrega da empresa concluída!" : "Entrega reaberta.", "success");
+        return;
+      }
+
+      const recGrade = e.target.closest("[data-rec-abrir-grade]");
+      if (recGrade) {
+        state.empresaSelecionadaId = parseInt(recGrade.dataset.recAbrirGrade, 10);
+        await mudarSubtabEncomendas("empresas");
+      }
+    });
+
+    // Empresas Fixas + Grade Mensal
+    document.getElementById("btn-nova-empresa").addEventListener("click", () => abrirModalEmpresa(null));
+    document.querySelectorAll("[data-emp-prio]").forEach((b) => {
+      b.addEventListener("click", () => definirPrioEmpModal(b.dataset.empPrio));
+    });
+    document.getElementById("form-empresa").addEventListener("submit", salvarEmpresaModal);
+    document.getElementById("btn-excluir-empresa").addEventListener("click", async () => {
+      const id = document.getElementById("emp-id").value.trim();
+      if (!id) return;
+      const btn = document.getElementById("btn-excluir-empresa");
+      if (!state.confirmarExcluirEmpArmado) {
+        state.confirmarExcluirEmpArmado = true;
+        btn.textContent = "Confirmar exclusão?";
+        return;
+      }
+      await apiFetch(`/api/empresas/${id}`, { method: "DELETE" });
+      fecharModal("modal-empresa");
+      await Promise.all([carregarEmpresas(), carregarProducao()]);
+      showToast("Empresa excluída.", "success");
+    });
+
+    document.getElementById("lista-empresas").addEventListener("click", async (e) => {
+      const card = e.target.closest("[data-select-empresa]");
+      if (card) {
+        const id = parseInt(card.dataset.selectEmpresa, 10);
+        await carregarGradeEmpresa(id);
+        renderListaEmpresas();
+      }
+    });
+
+    document.getElementById("btn-editar-empresa-atual").addEventListener("click", () => {
+      if (state.gradeEmpresaAtual?.empresa) {
+        abrirModalEmpresa(state.gradeEmpresaAtual.empresa);
+      }
+    });
+    document.getElementById("btn-grade-prev-mes").addEventListener("click", async () => {
+      state.mesGradeEmpresa = somarMesesISO(state.mesGradeEmpresa, -1);
+      if (state.empresaSelecionadaId) await carregarGradeEmpresa(state.empresaSelecionadaId);
+    });
+    document.getElementById("btn-grade-next-mes").addEventListener("click", async () => {
+      state.mesGradeEmpresa = somarMesesISO(state.mesGradeEmpresa, 1);
+      if (state.empresaSelecionadaId) await carregarGradeEmpresa(state.empresaSelecionadaId);
+    });
+
+    const inputFotoCron = document.getElementById("input-foto-cronograma");
+    document.getElementById("btn-foto-cronograma").addEventListener("click", () => inputFotoCron.click());
+    inputFotoCron.addEventListener("change", (e) => {
+      const arq = e.target.files?.[0];
+      e.target.value = "";
+      if (arq) lerFotoCronogramaSelecionado(arq);
+    });
+
+    document.getElementById("grid-grade-empresa").addEventListener("click", (e) => {
+      const cell = e.target.closest("[data-grade-dia]");
+      if (cell) abrirModalDiaGrade(cell.dataset.gradeDia, cell.dataset.gradeLabel);
+    });
+    document.querySelectorAll("[data-grade-qtd]").forEach((b) => {
+      b.addEventListener("click", () => {
+        document.getElementById("input-dia-grade-qtd").value = b.dataset.gradeQtd;
+      });
+    });
+    document.getElementById("btn-salvar-dia-grade").addEventListener("click", () => {
+      const qtd = parseInt(document.getElementById("input-dia-grade-qtd").value, 10);
+      if (!qtd || qtd <= 0) {
+        showToast("Informe uma quantidade maior que zero.", "error");
+        return;
+      }
+      salvarDiaGrade({ quantidade: qtd, sem_entrega: false });
+    });
+    document.getElementById("btn-marcar-nao-grade").addEventListener("click", () => {
+      salvarDiaGrade({ sem_entrega: true });
+    });
+    document.getElementById("btn-limpar-dia-grade").addEventListener("click", () => {
+      salvarDiaGrade({ limpar: true });
     });
 
     // Resumo & Estatísticas

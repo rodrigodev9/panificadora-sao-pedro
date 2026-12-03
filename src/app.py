@@ -210,6 +210,58 @@ def inicializar_banco() -> None:
                 atualizado_em TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS encomendas_avulsas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nome TEXT NOT NULL,
+                endereco TEXT NOT NULL DEFAULT '',
+                telefone TEXT NOT NULL DEFAULT '',
+                data TEXT NOT NULL,
+                horario TEXT NOT NULL DEFAULT '',
+                itens_json TEXT NOT NULL DEFAULT '[]',
+                valor_total REAL NOT NULL DEFAULT 0,
+                valor_entrada REAL NOT NULL DEFAULT 0,
+                status_pagamento TEXT NOT NULL CHECK (status_pagamento IN ('pago', 'entrada_paga', 'pagar_na_retirada')) DEFAULT 'pagar_na_retirada',
+                prioridade TEXT NOT NULL CHECK (prioridade IN ('alta', 'normal', 'baixa')) DEFAULT 'normal',
+                observacoes TEXT NOT NULL DEFAULT '',
+                concluida INTEGER NOT NULL DEFAULT 0,
+                criado_em TEXT NOT NULL,
+                atualizado_em TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_encomendas_avulsas_data
+                ON encomendas_avulsas(data);
+
+            CREATE TABLE IF NOT EXISTS empresas_recorrentes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nome TEXT NOT NULL,
+                produto_id TEXT,
+                produto_nome TEXT NOT NULL,
+                horario_padrao TEXT NOT NULL DEFAULT '',
+                prioridade TEXT NOT NULL CHECK (prioridade IN ('alta', 'normal', 'baixa')) DEFAULT 'alta',
+                observacoes TEXT NOT NULL DEFAULT '',
+                ativo INTEGER NOT NULL DEFAULT 1,
+                criado_em TEXT NOT NULL,
+                atualizado_em TEXT NOT NULL,
+                FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS cronogramas_diarios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                empresa_id INTEGER NOT NULL,
+                data TEXT NOT NULL,
+                quantidade INTEGER,
+                sem_entrega INTEGER NOT NULL DEFAULT 0,
+                concluida INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (empresa_id) REFERENCES empresas_recorrentes(id) ON DELETE CASCADE
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_cronogramas_empresa_data
+                ON cronogramas_diarios(empresa_id, data);
+
+            CREATE INDEX IF NOT EXISTS idx_cronogramas_data
+                ON cronogramas_diarios(data);
+
             CREATE INDEX IF NOT EXISTS idx_producao_diaria_data
                 ON producao_diaria(data);
 
@@ -513,6 +565,61 @@ class ConfigIAUpdate(BaseModel):
     nome: str = Field(..., min_length=1, max_length=60)
     papel: str = Field(default="", max_length=120)
     personalidade: str = Field(default="", max_length=4000)
+
+
+class ItemEncomenda(BaseModel):
+    produto_id: Optional[str] = None
+    nome: str = Field(..., min_length=1, max_length=120)
+    quantidade: int = Field(..., ge=1, le=100000)
+
+
+class EncomendaAvulsaPayload(BaseModel):
+    nome: str = Field(..., min_length=1, max_length=120)
+    endereco: str = Field(default="", max_length=200)
+    telefone: str = Field(default="", max_length=40)
+    data: str
+    horario: str = Field(default="", max_length=20)
+    itens: list[ItemEncomenda] = Field(default_factory=list)
+    valor_total: float = Field(default=0.0, ge=0)
+    valor_entrada: float = Field(default=0.0, ge=0)
+    status_pagamento: Literal["pago", "entrada_paga", "pagar_na_retirada"] = "pagar_na_retirada"
+    prioridade: Literal["alta", "normal", "baixa"] = "normal"
+    observacoes: str = Field(default="", max_length=500)
+    concluida: bool = False
+
+
+class EncomendaRapidaPatch(BaseModel):
+    concluida: Optional[bool] = None
+    status_pagamento: Optional[Literal["pago", "entrada_paga", "pagar_na_retirada"]] = None
+    prioridade: Optional[Literal["alta", "normal", "baixa"]] = None
+
+
+class EmpresaRecorrentePayload(BaseModel):
+    nome: str = Field(..., min_length=1, max_length=120)
+    produto_id: Optional[str] = None
+    produto_nome: str = Field(..., min_length=1, max_length=120)
+    horario_padrao: str = Field(default="", max_length=20)
+    prioridade: Literal["alta", "normal", "baixa"] = "alta"
+    observacoes: str = Field(default="", max_length=500)
+    ativo: bool = True
+
+
+class CronogramaDiaPayload(BaseModel):
+    quantidade: Optional[int] = Field(default=None, ge=1, le=100000)
+    sem_entrega: bool = False
+    limpar: bool = False
+    concluida: Optional[bool] = None
+
+
+class CronogramaLoteItem(BaseModel):
+    dia: int = Field(..., ge=1, le=31)
+    quantidade: Optional[int] = Field(default=None, ge=1, le=100000)
+    sem_entrega: bool = False
+
+
+class CronogramaLotePayload(BaseModel):
+    mes: str
+    dias: list[CronogramaLoteItem] = Field(default_factory=list)
 
 
 class ItemFotoConfirmado(BaseModel):
@@ -1873,6 +1980,677 @@ def aplicar_itens_foto(payload: AplicarFotoRequest):
         "undo_id": undo_id,
         "producao": producao_atual,
     }
+
+
+# ---------------------------------------------------------------------------
+# Rotas — Encomendas (Talão Avulso + Empresas Fixas + Ordem de Importância)
+# ---------------------------------------------------------------------------
+
+PRIORIDADE_PESO = {"alta": 0, "normal": 1, "baixa": 2}
+
+
+def _normalizar_horario_ordem(horario: str) -> str:
+    txt = (horario or "").strip().lower()
+    if not txt:
+        return "99:99"
+    m = re.match(r"^(\d{1,2})(?::|h)?(\d{2})?", txt)
+    if not m:
+        return "98:00"
+    hh = int(m.group(1))
+    mm = int(m.group(2) or 0)
+    return f"{hh:02d}:{mm:02d}"
+
+
+def _serializar_avulsa(row: sqlite3.Row, data_ref: str) -> dict[str, Any]:
+    try:
+        itens = json.loads(row["itens_json"] or "[]")
+    except json.JSONDecodeError:
+        itens = []
+
+    concluida = bool(row["concluida"])
+    atrasada = (not concluida) and (row["data"] < data_ref)
+    eh_hoje = row["data"] == data_ref
+
+    return {
+        "tipo": "avulsa",
+        "id": row["id"],
+        "chave": f"avulsa-{row['id']}",
+        "nome": row["nome"],
+        "endereco": row["endereco"],
+        "telefone": row["telefone"],
+        "data": row["data"],
+        "horario": row["horario"],
+        "itens": itens,
+        "total_unidades": sum(int(i.get("quantidade") or 0) for i in itens),
+        "valor_total": float(row["valor_total"] or 0),
+        "valor_entrada": float(row["valor_entrada"] or 0),
+        "status_pagamento": row["status_pagamento"],
+        "prioridade": row["prioridade"],
+        "observacoes": row["observacoes"],
+        "concluida": concluida,
+        "atrasada": atrasada,
+        "eh_hoje": eh_hoje,
+        "atualizado_em": row["atualizado_em"],
+    }
+
+
+def _serializar_empresa(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "nome": row["nome"],
+        "produto_id": row["produto_id"],
+        "produto_nome": row["produto_nome"],
+        "horario_padrao": row["horario_padrao"],
+        "prioridade": row["prioridade"],
+        "observacoes": row["observacoes"],
+        "ativo": bool(row["ativo"]),
+    }
+
+
+def _chave_ordem_importancia(item: dict[str, Any], data_ref: str) -> tuple:
+    """Ordena por importância real no turno: pendentes > atrasadas/hoje > prioridade > data > horário."""
+    concluida_peso = 1 if item["concluida"] else 0
+    if item["data"] < data_ref:
+        urgencia_data = 0  # Atrasada
+    elif item["data"] == data_ref:
+        urgencia_data = 1  # Hoje
+    else:
+        urgencia_data = 2  # Próximos dias
+    prio_peso = PRIORIDADE_PESO.get(item["prioridade"], 1)
+    hora_norm = _normalizar_horario_ordem(item.get("horario", ""))
+    return (concluida_peso, urgencia_data, prio_peso, item["data"], hora_norm, item["nome"].lower())
+
+
+def _carregar_encomendas_unificadas(
+    conn: sqlite3.Connection,
+    data_ref: str,
+    apenas_data: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    # 1. Talões avulsos
+    if apenas_data:
+        avulsas_rows = conn.execute(
+            "SELECT * FROM encomendas_avulsas WHERE data = ?",
+            (apenas_data,),
+        ).fetchall()
+    else:
+        avulsas_rows = conn.execute("SELECT * FROM encomendas_avulsas").fetchall()
+
+    unificadas = [_serializar_avulsa(r, data_ref) for r in avulsas_rows]
+
+    # 2. Cronogramas recorrentes de empresas (ignora dias "NÃO" / sem_entrega = 1)
+    if apenas_data:
+        cron_rows = conn.execute(
+            """
+            SELECT c.*, e.nome AS empresa_nome, e.produto_id, e.produto_nome,
+                   e.horario_padrao, e.prioridade, e.observacoes
+            FROM cronogramas_diarios c
+            JOIN empresas_recorrentes e ON e.id = c.empresa_id
+            WHERE e.ativo = 1 AND c.sem_entrega = 0 AND c.quantidade > 0 AND c.data = ?
+            """,
+            (apenas_data,),
+        ).fetchall()
+    else:
+        limite_passado = (date.fromisoformat(data_ref) - timedelta(days=3)).isoformat()
+        limite_futuro = (date.fromisoformat(data_ref) + timedelta(days=31)).isoformat()
+        cron_rows = conn.execute(
+            """
+            SELECT c.*, e.nome AS empresa_nome, e.produto_id, e.produto_nome,
+                   e.horario_padrao, e.prioridade, e.observacoes
+            FROM cronogramas_diarios c
+            JOIN empresas_recorrentes e ON e.id = c.empresa_id
+            WHERE e.ativo = 1 AND c.sem_entrega = 0 AND c.quantidade > 0
+              AND c.data BETWEEN ? AND ?
+            """,
+            (limite_passado, limite_futuro),
+        ).fetchall()
+
+    for r in cron_rows:
+        concluida = bool(r["concluida"])
+        unificadas.append(
+            {
+                "tipo": "recorrente",
+                "id": r["id"],
+                "empresa_id": r["empresa_id"],
+                "chave": f"rec-{r['empresa_id']}-{r['data']}",
+                "nome": r["empresa_nome"],
+                "endereco": "",
+                "telefone": "",
+                "data": r["data"],
+                "horario": r["horario_padrao"],
+                "itens": [
+                    {
+                        "produto_id": r["produto_id"],
+                        "nome": r["produto_nome"],
+                        "quantidade": int(r["quantidade"]),
+                    }
+                ],
+                "total_unidades": int(r["quantidade"]),
+                "valor_total": 0.0,
+                "valor_entrada": 0.0,
+                "status_pagamento": "pago",
+                "prioridade": r["prioridade"],
+                "observacoes": r["observacoes"],
+                "concluida": concluida,
+                "atrasada": (not concluida) and (r["data"] < data_ref),
+                "eh_hoje": r["data"] == data_ref,
+                "atualizado_em": r["updated_at"],
+            }
+        )
+
+    unificadas.sort(key=lambda it: _chave_ordem_importancia(it, data_ref))
+    return unificadas
+
+
+@app.get("/api/encomendas/agenda")
+def listar_agenda_encomendas(
+    data_ref: Optional[str] = Query(default=None),
+    filtro: Literal["ativas", "hoje", "urgentes", "concluidas"] = Query(default="ativas"),
+):
+    ref = data_ref or hoje_iso()
+    validar_data_iso(ref)
+
+    conn = obter_conexao()
+    try:
+        todas = _carregar_encomendas_unificadas(conn, ref)
+    finally:
+        conn.close()
+
+    ativas = [i for i in todas if not i["concluida"]]
+    pendentes_hoje = [i for i in ativas if i["data"] == ref]
+    atrasadas = [i for i in ativas if i["data"] < ref]
+    alta_prio = [i for i in ativas if i["prioridade"] == "alta"]
+
+    if filtro == "hoje":
+        filtradas = [i for i in todas if i["data"] == ref]
+    elif filtro == "urgentes":
+        filtradas = [i for i in ativas if i["prioridade"] == "alta" or i["atrasada"] or i["eh_hoje"]]
+    elif filtro == "concluidas":
+        filtradas = [i for i in todas if i["concluida"]]
+        filtradas.sort(key=lambda x: (x["data"], x["horario"]), reverse=True)
+    else:
+        filtradas = ativas
+
+    return {
+        "data_ref": ref,
+        "filtro": filtro,
+        "contadores": {
+            "total_ativas": len(ativas),
+            "pendentes_hoje": len(pendentes_hoje),
+            "atrasadas": len(atrasadas),
+            "alta_prioridade": len(alta_prio),
+            "concluidas": len(todas) - len(ativas),
+        },
+        "encomendas": filtradas,
+    }
+
+
+@app.get("/api/encomendas/dia/{data_str}")
+def listar_encomendas_do_dia(data_str: str):
+    validar_data_iso(data_str)
+    conn = obter_conexao()
+    try:
+        itens = _carregar_encomendas_unificadas(conn, data_str, apenas_data=data_str)
+    finally:
+        conn.close()
+
+    pendentes = [i for i in itens if not i["concluida"]]
+    return {
+        "data": data_str,
+        "total": len(itens),
+        "pendentes": len(pendentes),
+        "total_unidades": sum(i["total_unidades"] for i in itens),
+        "encomendas": itens,
+    }
+
+
+@app.post("/api/encomendas/avulsas", status_code=201)
+def criar_encomenda_avulsa(payload: EncomendaAvulsaPayload):
+    validar_data_iso(payload.data)
+    if not payload.itens:
+        raise HTTPException(status_code=400, detail="Adicione pelo menos 1 produto na encomenda.")
+
+    conn = obter_conexao()
+    try:
+        agora = agora_iso()
+        itens_json = json.dumps([i.model_dump() for i in payload.itens], ensure_ascii=False)
+        cursor = conn.execute(
+            """
+            INSERT INTO encomendas_avulsas
+                (nome, endereco, telefone, data, horario, itens_json, valor_total, valor_entrada,
+                 status_pagamento, prioridade, observacoes, concluida, criado_em, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.nome.strip(),
+                payload.endereco.strip(),
+                payload.telefone.strip(),
+                payload.data,
+                payload.horario.strip(),
+                itens_json,
+                payload.valor_total,
+                payload.valor_entrada,
+                payload.status_pagamento,
+                payload.prioridade,
+                payload.observacoes.strip(),
+                1 if payload.concluida else 0,
+                agora,
+                agora,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM encomendas_avulsas WHERE id = ?",
+            (cursor.lastrowid,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return _serializar_avulsa(row, hoje_iso())
+
+
+@app.put("/api/encomendas/avulsas/{encomenda_id}")
+def atualizar_encomenda_avulsa(encomenda_id: int, payload: EncomendaAvulsaPayload):
+    validar_data_iso(payload.data)
+    if not payload.itens:
+        raise HTTPException(status_code=400, detail="Adicione pelo menos 1 produto na encomenda.")
+
+    conn = obter_conexao()
+    try:
+        atual = conn.execute(
+            "SELECT id FROM encomendas_avulsas WHERE id = ?",
+            (encomenda_id,),
+        ).fetchone()
+        if not atual:
+            raise HTTPException(status_code=404, detail="Encomenda não encontrada.")
+
+        itens_json = json.dumps([i.model_dump() for i in payload.itens], ensure_ascii=False)
+        conn.execute(
+            """
+            UPDATE encomendas_avulsas
+            SET nome = ?, endereco = ?, telefone = ?, data = ?, horario = ?, itens_json = ?,
+                valor_total = ?, valor_entrada = ?, status_pagamento = ?, prioridade = ?,
+                observacoes = ?, concluida = ?, atualizado_em = ?
+            WHERE id = ?
+            """,
+            (
+                payload.nome.strip(),
+                payload.endereco.strip(),
+                payload.telefone.strip(),
+                payload.data,
+                payload.horario.strip(),
+                itens_json,
+                payload.valor_total,
+                payload.valor_entrada,
+                payload.status_pagamento,
+                payload.prioridade,
+                payload.observacoes.strip(),
+                1 if payload.concluida else 0,
+                agora_iso(),
+                encomenda_id,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM encomendas_avulsas WHERE id = ?",
+            (encomenda_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return _serializar_avulsa(row, hoje_iso())
+
+
+@app.patch("/api/encomendas/avulsas/{encomenda_id}/rapido")
+def atualizar_encomenda_avulsa_rapido(encomenda_id: int, payload: EncomendaRapidaPatch):
+    conn = obter_conexao()
+    try:
+        atual = conn.execute(
+            "SELECT * FROM encomendas_avulsas WHERE id = ?",
+            (encomenda_id,),
+        ).fetchone()
+        if not atual:
+            raise HTTPException(status_code=404, detail="Encomenda não encontrada.")
+
+        concluida = (1 if payload.concluida else 0) if payload.concluida is not None else atual["concluida"]
+        status_pag = payload.status_pagamento or atual["status_pagamento"]
+        prioridade = payload.prioridade or atual["prioridade"]
+
+        conn.execute(
+            """
+            UPDATE encomendas_avulsas
+            SET concluida = ?, status_pagamento = ?, prioridade = ?, atualizado_em = ?
+            WHERE id = ?
+            """,
+            (concluida, status_pag, prioridade, agora_iso(), encomenda_id),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM encomendas_avulsas WHERE id = ?",
+            (encomenda_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return _serializar_avulsa(row, hoje_iso())
+
+
+@app.delete("/api/encomendas/avulsas/{encomenda_id}")
+def excluir_encomenda_avulsa(encomenda_id: int):
+    conn = obter_conexao()
+    try:
+        atual = conn.execute(
+            "SELECT id FROM encomendas_avulsas WHERE id = ?",
+            (encomenda_id,),
+        ).fetchone()
+        if not atual:
+            raise HTTPException(status_code=404, detail="Encomenda não encontrada.")
+        conn.execute("DELETE FROM encomendas_avulsas WHERE id = ?", (encomenda_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {"excluida": True, "id": encomenda_id}
+
+
+@app.get("/api/empresas")
+def listar_empresas():
+    conn = obter_conexao()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM empresas_recorrentes ORDER BY ativo DESC, nome ASC"
+        ).fetchall()
+        return {"empresas": [_serializar_empresa(r) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/empresas", status_code=201)
+def criar_empresa(payload: EmpresaRecorrentePayload):
+    conn = obter_conexao()
+    try:
+        agora = agora_iso()
+        cursor = conn.execute(
+            """
+            INSERT INTO empresas_recorrentes
+                (nome, produto_id, produto_nome, horario_padrao, prioridade, observacoes, ativo, criado_em, atualizado_em)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.nome.strip(),
+                payload.produto_id or None,
+                payload.produto_nome.strip(),
+                payload.horario_padrao.strip(),
+                payload.prioridade,
+                payload.observacoes.strip(),
+                1 if payload.ativo else 0,
+                agora,
+                agora,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM empresas_recorrentes WHERE id = ?",
+            (cursor.lastrowid,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return _serializar_empresa(row)
+
+
+@app.put("/api/empresas/{empresa_id}")
+def atualizar_empresa(empresa_id: int, payload: EmpresaRecorrentePayload):
+    conn = obter_conexao()
+    try:
+        atual = conn.execute(
+            "SELECT id FROM empresas_recorrentes WHERE id = ?",
+            (empresa_id,),
+        ).fetchone()
+        if not atual:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+
+        conn.execute(
+            """
+            UPDATE empresas_recorrentes
+            SET nome = ?, produto_id = ?, produto_nome = ?, horario_padrao = ?,
+                prioridade = ?, observacoes = ?, ativo = ?, atualizado_em = ?
+            WHERE id = ?
+            """,
+            (
+                payload.nome.strip(),
+                payload.produto_id or None,
+                payload.produto_nome.strip(),
+                payload.horario_padrao.strip(),
+                payload.prioridade,
+                payload.observacoes.strip(),
+                1 if payload.ativo else 0,
+                agora_iso(),
+                empresa_id,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM empresas_recorrentes WHERE id = ?",
+            (empresa_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return _serializar_empresa(row)
+
+
+@app.delete("/api/empresas/{empresa_id}")
+def excluir_empresa(empresa_id: int):
+    conn = obter_conexao()
+    try:
+        atual = conn.execute(
+            "SELECT id FROM empresas_recorrentes WHERE id = ?",
+            (empresa_id,),
+        ).fetchone()
+        if not atual:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+        conn.execute("DELETE FROM empresas_recorrentes WHERE id = ?", (empresa_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {"excluida": True, "id": empresa_id}
+
+
+@app.get("/api/empresas/{empresa_id}/grade")
+def obter_grade_empresa(empresa_id: int, mes: Optional[str] = Query(default=None)):
+    mes_base = mes or hoje_iso()[:7]
+    ano, mes_num = validar_mes_iso(mes_base)
+    _, num_dias = calendar.monthrange(ano, mes_num)
+    inicio = f"{ano:04d}-{mes_num:02d}-01"
+    fim = f"{ano:04d}-{mes_num:02d}-{num_dias:02d}"
+
+    conn = obter_conexao()
+    try:
+        emp = conn.execute(
+            "SELECT * FROM empresas_recorrentes WHERE id = ?",
+            (empresa_id,),
+        ).fetchone()
+        if not emp:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+
+        rows = conn.execute(
+            """
+            SELECT * FROM cronogramas_diarios
+            WHERE empresa_id = ? AND data BETWEEN ? AND ?
+            """,
+            (empresa_id, inicio, fim),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    mapa = {r["data"]: r for r in rows}
+    dias = []
+    for dia in range(1, num_dias + 1):
+        d_obj = date(ano, mes_num, dia)
+        d_iso = d_obj.isoformat()
+        reg = mapa.get(d_iso)
+        dias.append(
+            {
+                "dia": dia,
+                "data": d_iso,
+                "dia_semana": DIAS_SEMANA_CURTO[d_obj.weekday()],
+                "quantidade": reg["quantidade"] if reg else None,
+                "sem_entrega": bool(reg["sem_entrega"]) if reg else False,
+                "concluida": bool(reg["concluida"]) if reg else False,
+            }
+        )
+
+    return {
+        "empresa": _serializar_empresa(emp),
+        "mes": mes_base,
+        "mes_label": f"{MESES_PT[mes_num]} / {ano}",
+        "dias": dias,
+    }
+
+
+@app.put("/api/empresas/{empresa_id}/grade/{data_str}")
+def salvar_dia_grade_empresa(empresa_id: int, data_str: str, payload: CronogramaDiaPayload):
+    validar_data_iso(data_str)
+    conn = obter_conexao()
+    try:
+        emp = conn.execute(
+            "SELECT id FROM empresas_recorrentes WHERE id = ?",
+            (empresa_id,),
+        ).fetchone()
+        if not emp:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+
+        if payload.limpar:
+            conn.execute(
+                "DELETE FROM cronogramas_diarios WHERE empresa_id = ? AND data = ?",
+                (empresa_id, data_str),
+            )
+        else:
+            atual = conn.execute(
+                "SELECT * FROM cronogramas_diarios WHERE empresa_id = ? AND data = ?",
+                (empresa_id, data_str),
+            ).fetchone()
+
+            if payload.concluida is not None and payload.quantidade is None and not payload.sem_entrega and atual:
+                qtd = atual["quantidade"]
+                sem_ent = atual["sem_entrega"]
+                conc = 1 if payload.concluida else 0
+            else:
+                sem_ent = 1 if payload.sem_entrega else 0
+                qtd = None if sem_ent else payload.quantidade
+                if not sem_ent and (qtd is None or qtd <= 0):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Informe a quantidade ou marque como NÃO.",
+                    )
+                conc = (
+                    (1 if payload.concluida else 0)
+                    if payload.concluida is not None
+                    else (atual["concluida"] if atual else 0)
+                )
+
+            conn.execute(
+                """
+                INSERT INTO cronogramas_diarios (empresa_id, data, quantidade, sem_entrega, concluida, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(empresa_id, data) DO UPDATE SET
+                    quantidade = excluded.quantidade,
+                    sem_entrega = excluded.sem_entrega,
+                    concluida = excluded.concluida,
+                    updated_at = excluded.updated_at
+                """,
+                (empresa_id, data_str, qtd, sem_ent, conc, agora_iso()),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {"salvo": True, "empresa_id": empresa_id, "data": data_str}
+
+
+@app.post("/api/empresas/{empresa_id}/grade/lote")
+def salvar_lote_grade_empresa(empresa_id: int, payload: CronogramaLotePayload):
+    ano, mes_num = validar_mes_iso(payload.mes)
+    _, num_dias = calendar.monthrange(ano, mes_num)
+
+    conn = obter_conexao()
+    try:
+        emp = conn.execute(
+            "SELECT id FROM empresas_recorrentes WHERE id = ?",
+            (empresa_id,),
+        ).fetchone()
+        if not emp:
+            raise HTTPException(status_code=404, detail="Empresa não encontrada.")
+
+        agora = agora_iso()
+        aplicados = 0
+        for item in payload.dias:
+            if item.dia > num_dias:
+                continue
+            d_iso = f"{ano:04d}-{mes_num:02d}-{item.dia:02d}"
+            sem_ent = 1 if item.sem_entrega else 0
+            qtd = None if sem_ent else item.quantidade
+            if not sem_ent and (qtd is None or qtd <= 0):
+                continue
+            conn.execute(
+                """
+                INSERT INTO cronogramas_diarios (empresa_id, data, quantidade, sem_entrega, concluida, updated_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+                ON CONFLICT(empresa_id, data) DO UPDATE SET
+                    quantidade = excluded.quantidade,
+                    sem_entrega = excluded.sem_entrega,
+                    updated_at = excluded.updated_at
+                """,
+                (empresa_id, d_iso, qtd, sem_ent, agora),
+            )
+            aplicados += 1
+        conn.commit()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {"aplicados": aplicados, "mes": payload.mes}
+
+
+@app.post("/api/ia/ler-talao")
+async def ler_foto_talao_ia(
+    file: UploadFile = File(...),
+    data: str = Form(default_factory=hoje_iso),
+):
+    validar_data_iso(data)
+    conteudo = await file.read()
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="Envie uma imagem válida do talão.")
+    try:
+        return modulo_ia.ler_foto_talao(conteudo, data)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Não foi possível ler o talão com o Gemini: {exc}",
+        ) from exc
+
+
+@app.post("/api/ia/ler-cronograma")
+async def ler_foto_cronograma_ia(file: UploadFile = File(...)):
+    conteudo = await file.read()
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="Envie uma imagem válida do bilhete.")
+    try:
+        return modulo_ia.ler_foto_cronograma(conteudo)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Não foi possível ler o cronograma com o Gemini: {exc}",
+        ) from exc
 
 
 if __name__ == "__main__":

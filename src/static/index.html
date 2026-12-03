@@ -31,8 +31,10 @@
       </div>
     </header>
 
-    <!-- Input oculto de foto (compartilhado entre Produção e IA) -->
+    <!-- Inputs ocultos de foto -->
     <input id="input-foto-folha" type="file" accept="image/*" capture="environment" class="hidden" />
+    <input id="input-foto-talao" type="file" accept="image/*" class="hidden" />
+    <input id="input-foto-cronograma" type="file" accept="image/*" class="hidden" />
 
     <!-- Conteúdo Principal -->
     <main class="app-main">
@@ -62,7 +64,81 @@
           </button>
         </div>
 
+        <!-- Cruzamento automático: Encomendas da data selecionada -->
+        <div id="banner-encomendas-dia" class="encomendas-banner hidden">
+          <div class="encomendas-banner-top">
+            <strong id="banner-enc-titulo">Encomendas de Hoje</strong>
+            <button id="btn-ir-encomendas" type="button" class="mini-btn">Ver todas ›</button>
+          </div>
+          <div id="banner-enc-lista" class="encomendas-banner-list"></div>
+        </div>
+
         <div id="lista-producao" class="card-list" aria-live="polite"></div>
+      </section>
+
+      <!-- ABA 2: ENCOMENDAS (ORDEM DE IMPORTÂNCIA + EMPRESAS FIXAS) -->
+      <section id="tab-encomendas" class="tab-panel" aria-labelledby="nav-encomendas">
+        <div class="segmented" role="tablist" aria-label="Visão de encomendas">
+          <button id="subtab-enc-agenda" type="button" class="seg-btn active" data-enc-view="agenda">
+            Por Importância
+          </button>
+          <button id="subtab-enc-empresas" type="button" class="seg-btn" data-enc-view="empresas">
+            Empresas Fixas
+          </button>
+        </div>
+
+        <!-- Sub-visão 1: Agenda ordenada por importância -->
+        <div id="view-enc-agenda" class="subview-stack">
+          <div class="action-row-prod">
+            <button id="btn-nova-encomenda" type="button" class="btn btn-primary btn-lg flex-1">
+              + Novo Talão
+            </button>
+            <button id="btn-foto-talao" type="button" class="btn btn-secondary btn-lg" title="Ler foto do talão com a Bruna">
+              📷 Talão
+            </button>
+          </div>
+
+          <div id="chips-filtro-enc" class="chips-scroll">
+            <button type="button" class="chip active" data-enc-filtro="ativas">Ativas</button>
+            <button type="button" class="chip" data-enc-filtro="hoje">Só Hoje</button>
+            <button type="button" class="chip" data-enc-filtro="urgentes">Urgentes</button>
+            <button type="button" class="chip" data-enc-filtro="concluidas">Entregues</button>
+          </div>
+
+          <div id="lista-encomendas" class="card-list" aria-live="polite"></div>
+        </div>
+
+        <!-- Sub-visão 2: Empresas Recorrentes (ex.: Tindolelé) -->
+        <div id="view-enc-empresas" class="subview-stack hidden">
+          <button id="btn-nova-empresa" type="button" class="btn btn-primary btn-block btn-lg">
+            + Nova Empresa Fixa
+          </button>
+
+          <div id="lista-empresas" class="card-list"></div>
+
+          <!-- Grade mensal da empresa selecionada -->
+          <div id="painel-grade-empresa" class="stat-card hidden">
+            <div class="stat-card-header">
+              <div>
+                <h3 id="grade-empresa-nome" class="stat-card-title">Empresa</h3>
+                <span id="grade-empresa-sub" class="stat-card-hint">Produto • Horário</span>
+              </div>
+              <button id="btn-editar-empresa-atual" type="button" class="mini-btn">Editar</button>
+            </div>
+
+            <div class="month-bar">
+              <button id="btn-grade-prev-mes" type="button" class="icon-btn-sm" aria-label="Mês anterior">‹</button>
+              <strong id="label-grade-mes" class="month-label">—</strong>
+              <button id="btn-grade-next-mes" type="button" class="icon-btn-sm" aria-label="Próximo mês">›</button>
+            </div>
+
+            <button id="btn-foto-cronograma" type="button" class="btn btn-secondary btn-block">
+              📷 Ler Foto do Bilhete Mensal (IA)
+            </button>
+
+            <div id="grid-grade-empresa" class="grade-grid"></div>
+          </div>
+        </div>
       </section>
 
       <!-- ABA 2: CATÁLOGO -->
@@ -330,8 +406,8 @@
       </section>
     </main>
 
-    <!-- Barra Inferior Fixa (4 Abas) -->
-    <nav class="bottom-nav bottom-nav-4" aria-label="Navegação principal">
+    <!-- Barra Inferior Fixa (5 Abas) -->
+    <nav class="bottom-nav bottom-nav-5" aria-label="Navegação principal">
       <button id="nav-producao" type="button" class="nav-btn active" data-tab="producao">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 12a8 8 0 0 1 16 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3Z" />
@@ -341,6 +417,17 @@
           <path d="M3 19h18" />
         </svg>
         <span>Produção</span>
+      </button>
+
+      <button id="nav-encomendas" type="button" class="nav-btn" data-tab="encomendas">
+        <span id="badge-encomendas-nav" class="nav-badge hidden">0</span>
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+          <rect x="9" y="3" width="6" height="4" rx="1" />
+          <path d="M9 12h6" />
+          <path d="M9 16h4" />
+        </svg>
+        <span>Encomendas</span>
       </button>
 
       <button id="nav-catalogo" type="button" class="nav-btn" data-tab="catalogo">
@@ -629,6 +716,189 @@
         <button id="btn-aplicar-foto-ia" type="button" class="btn btn-primary">
           Aplicar Hoje
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: TALÃO AVULSO DE ENCOMENDA -->
+  <div id="modal-encomenda" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-enc">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <h2 id="titulo-modal-enc" class="modal-title">Novo Talão de Encomenda</h2>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-encomenda" aria-label="Fechar">✕</button>
+      </div>
+
+      <form id="form-encomenda" class="modal-body">
+        <input id="enc-id" type="hidden" />
+        <datalist id="datalist-produtos-nomes"></datalist>
+
+        <div class="field-group">
+          <span class="field-label">Ordem de Importância (Prioridade)</span>
+          <div class="segmented segmented-3">
+            <button type="button" class="seg-btn" data-enc-prio="alta">🔴 Alta</button>
+            <button type="button" class="seg-btn active" data-enc-prio="normal">🟡 Normal</button>
+            <button type="button" class="seg-btn" data-enc-prio="baixa">⚪ Baixa</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="enc-nome">Nome do Cliente</label>
+          <input id="enc-nome" type="text" required maxlength="120" class="text-input" placeholder="Ex.: Marco Antonio" />
+        </div>
+
+        <div class="two-col-grid">
+          <div class="field-group">
+            <label class="field-label" for="enc-data">Data</label>
+            <input id="enc-data" type="date" required class="text-input" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="enc-horario">Horário</label>
+            <input id="enc-horario" type="time" class="text-input" />
+          </div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="field-group">
+            <label class="field-label" for="enc-telefone">Telefone</label>
+            <input id="enc-telefone" type="tel" maxlength="40" class="text-input" placeholder="Ex.: 98845-1648" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="enc-endereco">Endereço (opcional)</label>
+            <input id="enc-endereco" type="text" maxlength="200" class="text-input" placeholder="Rua / Bairro" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="stat-card-header">
+            <span class="field-label">Produtos e Quantidades</span>
+            <button id="btn-add-item-enc" type="button" class="mini-btn">+ Item</button>
+          </div>
+          <div id="enc-itens-container" class="enc-itens-container"></div>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="field-group">
+            <label class="field-label" for="enc-valor">Valor Total (R$)</label>
+            <input id="enc-valor" type="number" step="0.01" min="0" inputmode="decimal" class="text-input auto-select" placeholder="0,00" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="enc-entrada">Entrada (R$)</label>
+            <input id="enc-entrada" type="number" step="0.01" min="0" inputmode="decimal" class="text-input auto-select" placeholder="0,00" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Status de Pagamento</span>
+          <div class="segmented segmented-3">
+            <button type="button" class="seg-btn active" data-enc-pag="pagar_na_retirada">Na retirada</button>
+            <button type="button" class="seg-btn" data-enc-pag="entrada_paga">Entrada paga</button>
+            <button type="button" class="seg-btn" data-enc-pag="pago">✓ Pago</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="enc-obs">Observações (opcional)</label>
+          <input id="enc-obs" type="text" maxlength="500" class="text-input" placeholder="Ex.: embalar separado, cortar ao meio..." />
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block btn-lg">
+          Salvar Encomenda
+        </button>
+
+        <button id="btn-excluir-enc" type="button" class="btn-danger-ghost btn-block hidden">
+          🗑 Excluir Encomenda
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 6: EMPRESA FIXA (CRONOGRAMA RECORRENTE) -->
+  <div id="modal-empresa" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-empresa">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="titulo-modal-empresa" class="modal-title">Nova Empresa Fixa</h2>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-empresa" aria-label="Fechar">✕</button>
+      </div>
+
+      <form id="form-empresa" class="modal-body">
+        <input id="emp-id" type="hidden" />
+
+        <div class="field-group">
+          <label class="field-label" for="emp-nome">Nome da Empresa</label>
+          <input id="emp-nome" type="text" required maxlength="120" class="text-input text-input-lg" placeholder="Ex.: Tindolelé" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="emp-produto">Produto Padrão</label>
+          <input id="emp-produto" type="text" list="datalist-produtos-nomes" required maxlength="120" class="text-input text-input-lg" placeholder="Ex.: Pão de Hot Dog / Pão Francês" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="emp-horario">Horário Padrão</label>
+          <input id="emp-horario" type="time" class="text-input text-input-lg" />
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Importância na Agenda</span>
+          <div class="segmented segmented-3">
+            <button type="button" class="seg-btn active" data-emp-prio="alta">🔴 Alta</button>
+            <button type="button" class="seg-btn" data-emp-prio="normal">🟡 Normal</button>
+            <button type="button" class="seg-btn" data-emp-prio="baixa">⚪ Baixa</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="emp-obs">Observações (opcional)</label>
+          <input id="emp-obs" type="text" maxlength="500" class="text-input" placeholder="Ex.: entregar no portão lateral" />
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block btn-lg">
+          Salvar Empresa
+        </button>
+
+        <button id="btn-excluir-empresa" type="button" class="btn-danger-ghost btn-block hidden">
+          🗑 Excluir Empresa
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 7: EDITAR DIA NA GRADE DA EMPRESA -->
+  <div id="modal-dia-grade" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-dia-grade">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 id="titulo-dia-grade" class="modal-title">Dia da Grade</h2>
+          <p id="subtitulo-dia-grade" class="modal-subtitle">Informe a quantidade ou marque NÃO</p>
+        </div>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-dia-grade" aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field-group">
+          <label class="field-label" for="input-dia-grade-qtd">Quantidade de Unidades</label>
+          <input id="input-dia-grade-qtd" type="number" inputmode="numeric" min="1" class="stepper-input auto-select" placeholder="Ex.: 50" />
+          <div class="quick-chips">
+            <button type="button" class="quick-chip" data-grade-qtd="30">30</button>
+            <button type="button" class="quick-chip" data-grade-qtd="40">40</button>
+            <button type="button" class="quick-chip" data-grade-qtd="50">50</button>
+            <button type="button" class="quick-chip" data-grade-qtd="60">60</button>
+            <button type="button" class="quick-chip" data-grade-qtd="70">70</button>
+          </div>
+        </div>
+
+        <button id="btn-salvar-dia-grade" type="button" class="btn btn-primary btn-block btn-lg">
+          Salvar Quantidade
+        </button>
+
+        <div class="modal-danger-row">
+          <button id="btn-marcar-nao-grade" type="button" class="btn btn-secondary flex-1">
+            Marcar como NÃO
+          </button>
+          <button id="btn-limpar-dia-grade" type="button" class="btn-danger-ghost flex-1">
+            Limpar dia
+          </button>
+        </div>
       </div>
     </div>
   </div>
