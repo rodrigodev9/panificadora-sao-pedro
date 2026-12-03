@@ -507,9 +507,7 @@ class SQLiteStore(PadariaStoreBase):
     def info_conexao(self) -> dict[str, Any]:
         return {
             "backend": "sqlite",
-            "detalhe": str(self.db_path.relative_to(BASE_DIR))
-            if self.db_path.is_relative_to(BASE_DIR)
-            else str(self.db_path),
+            "detalhe": "SQLite local",
             "backups_locais": True,
         }
 
@@ -1835,7 +1833,7 @@ class FirestoreStore(PadariaStoreBase):
     def info_conexao(self) -> dict[str, Any]:
         return {
             "backend": "firestore",
-            "detalhe": f"Cloud Firestore ({self.project_id})" if self.project_id else "Cloud Firestore",
+            "detalhe": "Cloud Firestore (nuvem)",
             "backups_locais": False,
         }
 
@@ -2760,7 +2758,7 @@ class SupabaseStore(PadariaStoreBase):
     def info_conexao(self) -> dict[str, Any]:
         return {
             "backend": "supabase",
-            "detalhe": self.base_url,
+            "detalhe": "Supabase (nuvem)",
             "backups_locais": False,
         }
 
@@ -2797,9 +2795,10 @@ class SupabaseStore(PadariaStoreBase):
             headers=self._headers(prefer),
         )
         if resp.status_code >= 400:
+            print(f"[DB] Erro Supabase ({table} HTTP {resp.status_code}).")
             raise HTTPException(
                 status_code=502,
-                detail=f"Erro no Supabase ({table} {resp.status_code}): {resp.text[:240]}",
+                detail="Falha ao comunicar com o banco de dados na nuvem. Tente novamente.",
             )
         if not resp.content:
             return None

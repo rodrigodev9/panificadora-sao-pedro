@@ -45,7 +45,11 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 .venv/bin/python src/app.py
 ```
 - **Acesso local:** `http://localhost:8000`
-- **Acesso no celular (mesma rede Wi-Fi):** `http://192.168.1.68:8000` (ou o IP local atual da máquina)
+- **Segurança e Proteção contra Vazamentos:**
+  - `.gitignore` e `.dockerignore` reforçados bloqueando `.env`, `*.db`/`*.sqlite*`, `*.pem`/`*.key`/`*.p12`, credenciais JSON, `referencias/`, `backups/`, `dados/fotos_produtos/` e `Logo.png`;
+  - Auditoria automática em `scripts/verificar_seguranca.py` conectada ao hook `.git/hooks/pre-commit` para impedir commits com segredos, chaves (`AIza...`, `sb_secret_...`, JWTs, PEM), IPs locais ou arquivos proibidos;
+  - Backend blindado em `src/app.py` e `src/db.py`: headers HTTP (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` e `Cache-Control: no-store` em `/api/*`), comparação segura de PIN (`hmac.compare_digest`) com bloqueio contra força bruta (`HTTP 429` após 5 erros em 5 min), limite de 15 MB em blocos em todos os uploads, sanitização de erros da IA/banco e de `/api/health`, e Swagger/OpenAPI desabilitado automaticamente em produção.
+- **Acesso no celular (mesma rede Wi-Fi):** `http://<SEU-IP-LOCAL>:8000` (use o IP local atual da máquina)
 
 ---
 
@@ -185,6 +189,8 @@ Projeto Padaria/
 ├── referencias/
 │   ├── formularios/                 # Fotos reais dos formulários (ignorado no Git)
 │   └── identidade/                  # Referências de identidade visual (ignorado no Git)
+├── scripts/
+│   └── verificar_seguranca.py       # Auditor de segredos e arquivos proibidos (usado pelo hook pre-commit)
 └── src/
     ├── app.py                       # Backend FastAPI (rotas REST, proxy de fotos, porta dinâmica PORT)
     ├── db.py                        # Camada de persistência: Supabase (PostgREST HTTPS) -> Firestore -> fallback SQLite
@@ -203,6 +209,12 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Blindagem de Segurança e Proteção contra Vazamentos no Git
+- Auditado todo o histórico Git e removido IP de rede local de `DOCUMENTACAO.md`, além de ajustado placeholder em `.env.example` para evitar falsos positivos no GitHub Secret Scanning.
+- Reforçados `.gitignore` e `.dockerignore` bloqueando certificados (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`), qualquer banco SQLite (`*.db`, `*.sqlite*`), `Logo.png` e pastas temporárias.
+- Criado auditor `scripts/verificar_seguranca.py` e instalado hook automático `.git/hooks/pre-commit` que bloqueia commits contendo arquivos sensíveis ou padrões de chaves/segredos (`AIza...`, `sb_secret_...`, JWTs, chaves PEM, tokens GitHub e IPs locais).
+- Blindado o backend (`src/app.py` e `src/db.py`) com headers HTTP de segurança + `Cache-Control: no-store` nas rotas `/api/*`, comparação segura de PIN (`hmac.compare_digest`) + proteção contra força bruta (`429` após 5 erros), leitura em blocos limitada a 15 MB (`413`) em todos os uploads, sanitização de `/api/health` e erros da IA/Supabase, e desativação automática de `/docs`/`/openapi.json` em produção.
 
 ### 2026-12-03 — Suporte Completo ao Supabase (Banco + Storage) e Deploy Gratuito no Render (Sem Cartão)
 - Criado `supabase_schema.sql` com as 8 tabelas PostgreSQL equivalentes (`produtos`, `producao_diaria`, `fornadas`, `encomendas_avulsas`, `empresas_recorrentes`, `cronogramas_diarios`, `config_ia`, `config_sistema`), Row Level Security (RLS) ativado contra acesso público `anon` e criação automática do bucket privado `fotos-produtos`.

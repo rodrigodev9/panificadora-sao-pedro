@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import hmac
+import logging
 import os
 import re
+import time
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -27,8 +31,65 @@ from db import (
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB por imagem
+PIN_MAX_TENTATIVAS = 5
+PIN_JANELA_SEGUNDOS = 300  # 5 minutos
+
+logger = logging.getLogger("panificadora")
+_pin_falhas_por_ip: dict[str, list[float]] = defaultdict(list)
 
 store: PadariaStoreBase = criar_store()
+
+
+def _ip_cliente(request: Request) -> str:
+    encaminhado = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if encaminhado:
+        return encaminhado
+    return request.client.host if request.client else "desconhecido"
+
+
+def _checar_limite_pin(ip: str) -> None:
+    agora = time.monotonic()
+    recentes = [t for t in _pin_falhas_por_ip[ip] if agora - t < PIN_JANELA_SEGUNDOS]
+    _pin_falhas_por_ip[ip] = recentes
+    if len(recentes) >= PIN_MAX_TENTATIVAS:
+        restante = int(PIN_JANELA_SEGUNDOS - (agora - recentes[0])) + 1
+        raise HTTPException(
+            status_code=429,
+            detail=f"Muitas tentativas de PIN incorreto. Aguarde {restante} segundos.",
+        )
+
+
+def _registrar_falha_pin(ip: str) -> None:
+    _pin_falhas_por_ip[ip].append(time.monotonic())
+
+
+def _limpar_falhas_pin(ip: str) -> None:
+    _pin_falhas_por_ip.pop(ip, None)
+
+
+async def _ler_imagem_segura(file: UploadFile, mensagem_vazio: str) -> bytes:
+    """Lê upload em blocos com corte imediato se ultrapassar MAX_UPLOAD_BYTES."""
+    buffer = bytearray()
+    while True:
+        bloco = await file.read(1024 * 1024)
+        if not bloco:
+            break
+        buffer.extend(bloco)
+        if len(buffer) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Imagem muito grande (máximo 15 MB).")
+    if not buffer:
+        raise HTTPException(status_code=400, detail=mensagem_vazio)
+    return bytes(buffer)
+
+
+def _sanitizar_erro_ia(exc: Exception, acao: str) -> str:
+    """Loga erro no servidor sem expor chaves nem detalhes internos ao navegador."""
+    texto = str(exc)
+    if "GEMINI_API_KEY" in texto:
+        return "Chave da IA não configurada no servidor."
+    logger.warning("Falha na IA (%s): %s", acao, type(exc).__name__)
+    return f"Não foi possível {acao} agora. Tente novamente em instantes."
 
 
 # ---------------------------------------------------------------------------
@@ -258,11 +319,32 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+_em_producao = bool(
+    os.getenv("RENDER")
+    or os.getenv("K_SERVICE")
+    or (os.getenv("AMBIENTE") or "").strip().lower() in ("producao", "production")
+)
+
 app = FastAPI(
     title="Panificadora São Pedro — Controle de Produção",
     version="2.0.0",
     lifespan=lifespan,
+    docs_url=None if _em_producao else "/docs",
+    redoc_url=None if _em_producao else "/redoc",
+    openapi_url=None if _em_producao else "/openapi.json",
 )
+
+
+@app.middleware("http")
+async def aplicar_headers_seguranca(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), payment=()")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 FOTOS_DIR.mkdir(parents=True, exist_ok=True)
@@ -345,11 +427,7 @@ def excluir_produto(produto_id: str):
 
 @app.post("/api/produtos/{produto_id}/foto")
 async def enviar_foto_produto(produto_id: str, file: UploadFile = File(...)):
-    conteudo = await file.read()
-    if not conteudo:
-        raise HTTPException(status_code=400, detail="Selecione uma imagem válida.")
-    if len(conteudo) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Imagem muito grande (máximo 15 MB).")
+    conteudo = await _ler_imagem_segura(file, "Selecione uma imagem válida.")
     nova_url = modulo_storage.salvar_foto(produto_id, conteudo)
     try:
         produto_atualizado, foto_antiga = store.atualizar_foto_produto(produto_id, nova_url)
@@ -531,11 +609,7 @@ def restaurar_config_ia():
 
 @app.post("/api/ia/config/foto")
 async def enviar_foto_perfil_ia(file: UploadFile = File(...)):
-    conteudo = await file.read()
-    if not conteudo:
-        raise HTTPException(status_code=400, detail="Selecione uma imagem válida.")
-    if len(conteudo) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Imagem muito grande (máximo 15 MB).")
+    conteudo = await _ler_imagem_segura(file, "Selecione uma imagem válida.")
     nova_url = modulo_storage.salvar_foto("perfil-bruna", conteudo)
     cfg, antiga = store.atualizar_foto_ia(nova_url)
     modulo_storage.remover_foto(antiga)
@@ -566,7 +640,7 @@ def chat_ia(payload: ChatIARequest):
             config_ia=config_ia,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Não foi possível conectar ao Gemini: {exc}") from exc
+        raise HTTPException(status_code=502, detail=_sanitizar_erro_ia(exc, "conectar com a Bruna")) from exc
 
     acoes_brutas = resultado.get("acoes") or []
     acoes_executadas, undo_id, prod_atualizada = (
@@ -588,14 +662,12 @@ async def ler_foto_ia(
     data: str = Form(default_factory=hoje_iso),
 ):
     validar_data_iso(data)
-    conteudo = await file.read()
-    if not conteudo:
-        raise HTTPException(status_code=400, detail="Envie uma imagem válida.")
+    conteudo = await _ler_imagem_segura(file, "Envie uma imagem válida.")
     catalogo = store.listar_todos_produtos()
     try:
         leitura = modulo_ia.ler_foto_producao(conteudo, catalogo)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Não foi possível ler a foto com o Gemini: {exc}") from exc
+        raise HTTPException(status_code=502, detail=_sanitizar_erro_ia(exc, "ler a foto")) from exc
     return {"data": data, **leitura}
 
 
@@ -613,24 +685,20 @@ async def ler_foto_talao_ia(
     data: str = Form(default_factory=hoje_iso),
 ):
     validar_data_iso(data)
-    conteudo = await file.read()
-    if not conteudo:
-        raise HTTPException(status_code=400, detail="Envie uma imagem válida do talão.")
+    conteudo = await _ler_imagem_segura(file, "Envie uma imagem válida do talão.")
     try:
         return modulo_ia.ler_foto_talao(conteudo, data)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Não foi possível ler o talão com o Gemini: {exc}") from exc
+        raise HTTPException(status_code=502, detail=_sanitizar_erro_ia(exc, "ler o talão")) from exc
 
 
 @app.post("/api/ia/ler-cronograma")
 async def ler_foto_cronograma_ia(file: UploadFile = File(...)):
-    conteudo = await file.read()
-    if not conteudo:
-        raise HTTPException(status_code=400, detail="Envie uma imagem válida do bilhete.")
+    conteudo = await _ler_imagem_segura(file, "Envie uma imagem válida do bilhete.")
     try:
         return modulo_ia.ler_foto_cronograma(conteudo)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Não foi possível ler o cronograma com o Gemini: {exc}") from exc
+        raise HTTPException(status_code=502, detail=_sanitizar_erro_ia(exc, "ler o cronograma")) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -803,19 +871,29 @@ def atualizar_config_sistema(payload: SistemaConfigUpdate):
 
 
 @app.post("/api/perfil/validar-patroa")
-def validar_pin_patroa(payload: ValidarPinRequest):
-    if payload.pin.strip() != store.obter_pin_patroa():
+def validar_pin_patroa(payload: ValidarPinRequest, request: Request):
+    ip = _ip_cliente(request)
+    _checar_limite_pin(ip)
+    pin_correto = store.obter_pin_patroa()
+    if not hmac.compare_digest(payload.pin.strip(), pin_correto):
+        _registrar_falha_pin(ip)
         raise HTTPException(status_code=403, detail="PIN incorreto.")
+    _limpar_falhas_pin(ip)
     return {"autorizado": True, "perfil": "patroa"}
 
 
 @app.put("/api/perfil/alterar-pin")
-def alterar_pin_patroa(payload: AlterarPinRequest):
+def alterar_pin_patroa(payload: AlterarPinRequest, request: Request):
+    ip = _ip_cliente(request)
+    _checar_limite_pin(ip)
     pin_novo = payload.pin_novo.strip()
     if not pin_novo.isdigit() or not (4 <= len(pin_novo) <= 8):
         raise HTTPException(status_code=400, detail="O novo PIN deve ter de 4 a 8 números.")
-    if payload.pin_atual.strip() != store.obter_pin_patroa():
+    pin_correto = store.obter_pin_patroa()
+    if not hmac.compare_digest(payload.pin_atual.strip(), pin_correto):
+        _registrar_falha_pin(ip)
         raise HTTPException(status_code=403, detail="PIN atual incorreto.")
+    _limpar_falhas_pin(ip)
     store.salvar_pin_patroa(pin_novo)
     return {"alterado": True}
 

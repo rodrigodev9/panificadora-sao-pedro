@@ -1,7 +1,8 @@
 # Referências privadas (fotos reais de formulários e identidade)
 referencias/
+Logo.png
 
-# Variáveis de ambiente e segredos (chaves API Gemini, credenciais Firebase, etc.)
+# Variáveis de ambiente e segredos (chaves API Gemini, Supabase, Firebase, certificados)
 .env
 .env.*
 !.env.example
@@ -12,8 +13,21 @@ firebase-credentials*.json
 credentials*.json
 credenciais/
 secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.crt
+*.secret
 
 # Banco de dados local, backups e dados operacionais reais
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 dados/padaria.db
 dados/padaria.db-journal
 dados/padaria.db-wal
@@ -24,6 +38,7 @@ dados/cronogramas.json
 dados/*.local.json
 dados/fotos_produtos/
 backups/
+supabase/.temp/
 
 # Ambiente Python
 .venv/
