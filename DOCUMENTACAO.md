@@ -66,7 +66,7 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 - **Divisão Balcão vs. Encomenda** no mês.
 
 ### Camada de IA — Bruna / Gemini API *(Implementado na aba Bruna)*
-- **Personalidade configurável (`Conversa | Personalizar`):** a assistente se chama **Bruna** (*Dona da Panificadora São Pedro*) e possui uma sub-aba **Personalizar** com campos de **Nome**, **Cargo/Papel** e um **Texto de Personalização** livre salvo na tabela `config_ia` do SQLite (com botão **Restaurar Padrão da Bruna**), aplicado imediatamente no prompt do Gemini.
+- **Chat estilo WhatsApp + Personalização discreta (`⚙`):** interface conversacional simulando WhatsApp na paleta oficial da Panificadora São Pedro — cabeçalho com **foto de perfil circular da Bruna**, status dinâmico (*online* / *digitando...*), balões de mensagem com horário e marcação `✓✓`, papel de parede suave e barra inferior arredondada com câmera integrada (`📷`). As opções de personalização (**Foto de Perfil**, **Nome**, **Cargo/Papel**, **Texto de Personalização**, **Restaurar padrão** e **Limpar conversa**) ficam discretas no modal aberto pelo ícone `⚙` ou tocando no perfil da Bruna.
 - **Stack:** SDK oficial `google-genai`, `python-dotenv` (`GEMINI_API_KEY` no `.env`) e `Pillow` (`PIL.Image` com correção EXIF), utilizando **`gemini-3.5-flash-lite`** (com fallback automático para `gemini-3.5-flash` / `gemini-2.5-flash-lite`, configurável via `GEMINI_MODEL` no `.env`).
 - **Chat conversacional:** status de conexão em tempo real, atalhos rápidos, perguntas sobre a produção do dia e **cálculos rápidos sob demanda** (ex.: converter unidades em peso total a partir do peso unitário informado, sem registrar kg no banco).
 - **Comandos operacionais com Desfazer:** lançar/somar fornadas, selecionar, remover ou zerar itens de hoje por linguagem natural, sempre com botão **`Desfazer`** na resposta e no toast.
@@ -80,7 +80,7 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 - **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `foto_url` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
 - **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`**.
 - **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico sincronizado com `producao_diaria`.
-- **`config_ia`**: `id` (PK fixo `1`), `nome`, `papel`, `personalidade`, `atualizado_em` — armazena a identidade e o texto de personalização da IA (**Bruna**, dona da Panificadora São Pedro).
+- **`config_ia`**: `id` (PK fixo `1`), `nome`, `papel`, `personalidade`, `foto_url` (nullable), `atualizado_em` — armazena a foto de perfil, identidade e texto de personalização da IA (**Bruna**, dona da Panificadora São Pedro).
 - **`encomendas_avulsas`**: `id` (PK), `nome`, `endereco`, `telefone`, `data`, `horario`, `itens_json`, `valor_total`, `valor_entrada`, `status_pagamento`, `prioridade`, `observacoes`, `concluida`, `criado_em`, `atualizado_em`.
 - **`empresas_recorrentes`**: `id` (PK), `nome`, `produto_id` (FK), `produto_nome`, `horario_padrao`, `prioridade`, `observacoes`, `ativo`, `criado_em`, `atualizado_em`.
 - **`cronogramas_diarios`**: `id` (PK), `empresa_id` (FK), `data`, `quantidade`, `sem_entrega` (`1` = `"NÃO"`), `concluida`, `updated_at` — índice único `(empresa_id, data)`.
@@ -107,7 +107,7 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
   - `GET /api/empresas/{id}/grade?mes=AAAA-MM` | `PUT /api/empresas/{id}/grade/{data}` | `POST /api/empresas/{id}/grade/lote`
 - **IA (Bruna / Gemini):**
   - `GET /api/ia/status`
-  - `GET /api/ia/config` | `PUT /api/ia/config` | `POST /api/ia/config/restaurar`
+  - `GET /api/ia/config` | `PUT /api/ia/config` | `POST /api/ia/config/restaurar` | `POST /api/ia/config/foto` | `DELETE /api/ia/config/foto`
   - `POST /api/ia/chat`
   - `POST /api/ia/ler-foto` | `POST /api/ia/aplicar-foto`
   - `POST /api/ia/ler-talao` | `POST /api/ia/ler-cronograma`
@@ -169,6 +169,11 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Chat Estilo WhatsApp, Foto de Perfil da Bruna e Personalização Discreta
+- Adicionada coluna `foto_url` em `config_ia` (migração automática) e endpoints `POST /api/ia/config/foto` e `DELETE /api/ia/config/foto` com otimização automática em `dados/fotos_produtos/`.
+- Redesenhada a aba **Bruna** no formato de conversa estilo WhatsApp (foto circular + status *online/digitando...*, balões com horário e `✓✓`, papel de parede suave na paleta oficial e barra de mensagem arredondada com câmera).
+- Movidas todas as opções de personalização (foto de perfil, nome, cargo, texto de personalidade, restaurar padrão e limpar conversa) para um modal discreto aberto pelo ícone `⚙` no canto do chat ou tocando no perfil da Bruna.
 
 ### 2026-12-03 — Conclusão da Etapa 2: Aba Encomendas (Ordem de Importância + Empresas Fixas)
 - Adicionadas tabelas `encomendas_avulsas`, `empresas_recorrentes` e `cronogramas_diarios` no SQLite (`src/app.py`).

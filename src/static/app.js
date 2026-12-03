@@ -63,10 +63,14 @@
     // IA
     iaHistorico: [],
     iaEnviando: false,
+    iaFotoArquivoPendente: null,
+    iaFotoPreviewObjectUrl: null,
+    iaRemoverFotoPendente: false,
     iaConfig: {
       nome: "Bruna",
       papel: "Dona da Panificadora São Pedro",
       personalidade: "",
+      foto_url: null,
     },
     itensFotoLidos: [],
   };
@@ -263,30 +267,72 @@
     }
   }
 
-  function aplicarConfigIANaInterface(cfg, modeloTexto = "") {
+  function atualizarPreviewFotoIA(url, nome = "Bruna") {
+    const img = document.getElementById("ia-cfg-foto-preview");
+    const placeholder = document.getElementById("ia-cfg-foto-placeholder");
+    const btnRemover = document.getElementById("btn-remover-foto-ia");
+    const inicial = (nome || "B").trim().charAt(0).toUpperCase() || "B";
+    placeholder.textContent = inicial;
+
+    if (url) {
+      img.src = url;
+      img.classList.remove("hidden");
+      placeholder.classList.add("hidden");
+      btnRemover.classList.remove("hidden");
+    } else {
+      img.removeAttribute("src");
+      img.classList.add("hidden");
+      placeholder.classList.remove("hidden");
+      btnRemover.classList.add("hidden");
+    }
+  }
+
+  function limparFotoPendenteIA() {
+    if (state.iaFotoPreviewObjectUrl) {
+      URL.revokeObjectURL(state.iaFotoPreviewObjectUrl);
+      state.iaFotoPreviewObjectUrl = null;
+    }
+    state.iaFotoArquivoPendente = null;
+    state.iaRemoverFotoPendente = false;
+    const inp = document.getElementById("ia-foto-perfil-input");
+    if (inp) inp.value = "";
+  }
+
+  function aplicarConfigIANaInterface(cfg) {
     if (!cfg) return;
     state.iaConfig = cfg;
     const nome = cfg.nome || "Bruna";
     const papel = cfg.papel || "Dona da Panificadora São Pedro";
+    const inicial = nome.trim().charAt(0).toUpperCase() || "B";
 
     document.getElementById("nav-ia-label").textContent = nome;
-    document.getElementById("input-ia-msg").placeholder = `Fale com ${nome} (ex.: lança 10 sonho G)...`;
+    document.getElementById("ia-status-titulo").textContent = nome;
+
+    const avImg = document.getElementById("wa-avatar-img");
+    const avFall = document.getElementById("wa-avatar-fallback");
+    avFall.textContent = inicial;
+    if (cfg.foto_url) {
+      avImg.src = cfg.foto_url;
+      avImg.alt = `Foto de ${nome}`;
+      avImg.classList.remove("hidden");
+      avFall.classList.add("hidden");
+    } else {
+      avImg.removeAttribute("src");
+      avImg.classList.add("hidden");
+      avFall.classList.remove("hidden");
+    }
 
     const saudacao = document.getElementById("ia-saudacao-texto");
     if (saudacao) {
       saudacao.innerHTML = papel
-        ? `Oi! Eu sou <strong>${escapeHtml(nome)}</strong>, ${escapeHtml(papel)}.`
-        : `Oi! Eu sou <strong>${escapeHtml(nome)}</strong>.`;
+        ? `Oi! Eu sou a <strong>${escapeHtml(nome)}</strong>, ${escapeHtml(papel)}. Me chama pra cálculos, lançamentos ou manda foto da folha!`
+        : `Oi! Eu sou <strong>${escapeHtml(nome)}</strong>. Como posso te ajudar hoje?`;
     }
 
     document.getElementById("ia-cfg-nome").value = nome;
     document.getElementById("ia-cfg-papel").value = papel;
     document.getElementById("ia-cfg-personalidade").value = cfg.personalidade || "";
-
-    if (modeloTexto) {
-      const sub = document.getElementById("ia-status-sub");
-      sub.textContent = papel ? `${papel} • ${modeloTexto}` : modeloTexto;
-    }
+    atualizarPreviewFotoIA(cfg.foto_url || null, nome);
   }
 
   async function carregarConfigIA() {
@@ -300,41 +346,25 @@
 
   async function carregarStatusIA() {
     const dot = document.getElementById("ia-status-dot");
-    const titulo = document.getElementById("ia-status-titulo");
     const sub = document.getElementById("ia-status-sub");
     try {
       const st = await apiFetch("/api/ia/status");
       if (st.config) {
         aplicarConfigIANaInterface(st.config);
       }
-      const nome = state.iaConfig.nome || "Bruna";
-      const papel = state.iaConfig.papel || "";
-      dot.className = "status-dot " + (st.conectado ? "online" : "offline");
-      if (st.conectado) {
-        titulo.textContent = `${nome} • Conectada`;
-        sub.textContent = papel ? `${papel} • ${st.modelo}` : `Pronta • ${st.modelo}`;
-      } else {
-        titulo.textContent = `${nome} • Gemini não configurado`;
-        sub.textContent = "Verifique GEMINI_API_KEY no arquivo .env";
-      }
+      dot.className = "wa-online-dot " + (st.conectado ? "" : "offline");
+      sub.classList.remove("typing");
+      sub.textContent = st.conectado ? "online" : "offline (configure .env)";
     } catch (_) {
-      dot.className = "status-dot offline";
-      titulo.textContent = "Sem conexão com o servidor";
-      sub.textContent = "Verifique se o backend está rodando";
+      dot.className = "wa-online-dot offline";
+      sub.textContent = "sem conexão";
     }
   }
 
-  async function mudarSubtabIA(view) {
-    state.iaView = view;
-    document.getElementById("subtab-ia-chat").classList.toggle("active", view === "chat");
-    document.getElementById("subtab-ia-config").classList.toggle("active", view === "config");
-    document.getElementById("view-ia-chat").classList.toggle("hidden", view !== "chat");
-    document.getElementById("view-ia-config").classList.toggle("hidden", view !== "config");
-    if (view === "config") {
-      await carregarConfigIA();
-    } else {
-      await carregarStatusIA();
-    }
+  async function abrirModalConfigIA() {
+    limparFotoPendenteIA();
+    await carregarConfigIA();
+    abrirModal("modal-ia-config");
   }
 
   async function salvarConfigIA(event) {
@@ -344,19 +374,29 @@
     const personalidade = document.getElementById("ia-cfg-personalidade").value.trim();
 
     if (!nome) {
-      showToast("Informe o nome da IA.", "error");
+      showToast("Informe o nome da atendente.", "error");
       return;
     }
 
     try {
-      const cfg = await apiFetch("/api/ia/config", {
+      let cfg = await apiFetch("/api/ia/config", {
         method: "PUT",
         body: JSON.stringify({ nome, papel, personalidade }),
       });
+
+      if (state.iaFotoArquivoPendente) {
+        const fd = new FormData();
+        fd.append("file", state.iaFotoArquivoPendente);
+        cfg = await apiFetch("/api/ia/config/foto", { method: "POST", body: fd });
+      } else if (state.iaRemoverFotoPendente) {
+        cfg = await apiFetch("/api/ia/config/foto", { method: "DELETE" });
+      }
+
+      limparFotoPendenteIA();
       aplicarConfigIANaInterface(cfg);
       state.iaHistorico = [];
-      showToast(`Personalidade de ${cfg.nome} salva!`, "success");
-      await mudarSubtabIA("chat");
+      fecharModal("modal-ia-config");
+      showToast(`Perfil de ${cfg.nome} atualizado!`, "success");
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -365,12 +405,31 @@
   async function restaurarConfigIAPadrao() {
     try {
       const cfg = await apiFetch("/api/ia/config/restaurar", { method: "POST" });
+      limparFotoPendenteIA();
       aplicarConfigIANaInterface(cfg);
       state.iaHistorico = [];
-      showToast("Personalidade padrão da Bruna restaurada!", "success");
+      showToast("Personalidade padrão restaurada!", "success");
     } catch (err) {
       showToast(err.message, "error");
     }
+  }
+
+  function limparConversaIA() {
+    state.iaHistorico = [];
+    const log = document.getElementById("ia-chat-log");
+    const nome = state.iaConfig.nome || "Bruna";
+    const papel = state.iaConfig.papel || "Dona da Panificadora São Pedro";
+    log.innerHTML = `
+      <div class="wa-date-pill">Hoje</div>
+      <div class="wa-msg wa-msg-in">
+        <div class="wa-msg-text">
+          <span id="ia-saudacao-texto">Oi! Eu sou a <strong>${escapeHtml(nome)}</strong>${papel ? `, ${escapeHtml(papel)}` : ""}. Me chama pra cálculos, lançamentos ou manda foto da folha!</span>
+        </div>
+        <span class="wa-msg-meta">${horaAtualCurta()}</span>
+      </div>
+    `;
+    fecharModal("modal-ia-config");
+    showToast("Conversa limpa.", "");
   }
 
   async function recarregarAbaAtual() {
@@ -407,8 +466,9 @@
     input.value = state.dataSelecionada;
 
     const ehHoje = state.dataSelecionada === hojeLocalISO();
-    btnHoje.classList.toggle("hidden", ehHoje || state.tab === "catalogo");
-    dateBar.classList.toggle("hidden", state.tab === "catalogo");
+    const esconderData = state.tab === "catalogo" || state.tab === "ia";
+    btnHoje.classList.toggle("hidden", ehHoje || esconderData);
+    dateBar.classList.toggle("hidden", esconderData);
   }
 
   async function mudarAba(novaAba) {
@@ -1973,25 +2033,39 @@
   // Aba 4: IA (Chat + Comandos com Desfazer + Leitura de Foto)
   // -------------------------------------------------------------------------
 
-  function adicionarBolhaChat(role, texto, acoes = [], undoId = null) {
+  function horaAtualCurta() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+
+  function adicionarBolhaChat(role, texto, acoes = [], undoId = null, digitando = false) {
     const log = document.getElementById("ia-chat-log");
     const div = document.createElement("div");
-    div.className = `chat-bubble ${role === "user" ? "chat-user" : "chat-ai"}`;
+    div.className = `wa-msg ${role === "user" ? "wa-msg-out" : "wa-msg-in"}`;
 
-    let html = `<p>${escapeHtml(texto).replace(/\n/g, "<br>")}</p>`;
-    if (acoes && acoes.length) {
-      const itensHtml = acoes
-        .map((a) => `<span class="chat-acao-tag">✓ ${escapeHtml(a)}</span>`)
-        .join("");
-      const undoHtml = undoId
-        ? `<button type="button" class="mini-btn mini-btn-danger" data-chat-undo="${escapeHtml(undoId)}">↩ Desfazer ação</button>`
-        : "";
-      html += `<div class="chat-acoes-box">${itensHtml}${undoHtml}</div>`;
+    if (digitando) {
+      div.innerHTML = `<div class="wa-typing-dots"><i></i><i></i><i></i></div>`;
+    } else {
+      let acoesHtml = "";
+      if (acoes && acoes.length) {
+        const itensHtml = acoes
+          .map((a) => `<span class="chat-acao-tag">✓ ${escapeHtml(a)}</span>`)
+          .join("");
+        const undoHtml = undoId
+          ? `<button type="button" class="mini-btn mini-btn-danger" data-chat-undo="${escapeHtml(undoId)}">↩ Desfazer</button>`
+          : "";
+        acoesHtml = `<div class="chat-acoes-box">${itensHtml}${undoHtml}</div>`;
+      }
+      const ticks = role === "user" ? `<span class="wa-ticks">✓✓</span>` : "";
+      div.innerHTML = `
+        <div class="wa-msg-text">${escapeHtml(texto).replace(/\n/g, "<br>")}</div>
+        ${acoesHtml}
+        <span class="wa-msg-meta">${horaAtualCurta()} ${ticks}</span>
+      `;
     }
 
-    div.innerHTML = html;
     log.appendChild(div);
-    div.scrollIntoView({ behavior: "smooth", block: "end" });
+    log.scrollTop = log.scrollHeight;
     return div;
   }
 
@@ -2002,12 +2076,14 @@
     state.iaEnviando = true;
     const input = document.getElementById("input-ia-msg");
     const btn = document.getElementById("btn-ia-enviar");
+    const subStatus = document.getElementById("ia-status-sub");
     input.value = "";
     btn.disabled = true;
-    btn.textContent = "...";
+    subStatus.textContent = "digitando...";
+    subStatus.classList.add("typing");
 
     adicionarBolhaChat("user", texto);
-    const pensando = adicionarBolhaChat("ai", "Pensando...");
+    const pensando = adicionarBolhaChat("ai", "", [], null, true);
 
     try {
       const resp = await apiFetch("/api/ia/chat", {
@@ -2032,16 +2108,17 @@
         state.producao = resp.producao;
         renderProducao();
         await carregarCatalogo();
-        showToast("Comando executado pela IA!", "success", resp.undo_id);
+        showToast("Comando executado!", "success", resp.undo_id);
       }
     } catch (err) {
       pensando.remove();
-      adicionarBolhaChat("ai", `Erro: ${err.message}`);
+      adicionarBolhaChat("ai", `Desculpa, tive um probleminha: ${err.message}`);
       showToast(err.message, "error");
     } finally {
       state.iaEnviando = false;
       btn.disabled = false;
-      btn.textContent = "Enviar";
+      subStatus.textContent = "online";
+      subStatus.classList.remove("typing");
     }
   }
 
@@ -2601,12 +2678,40 @@
       atualizarCabecalhoData();
     });
 
-    // Aba IA (sub-abas Conversa / Personalizar + Chat)
-    document.querySelectorAll("[data-ia-view]").forEach((btn) => {
-      btn.addEventListener("click", () => mudarSubtabIA(btn.dataset.iaView));
-    });
+    // Aba Bruna (estilo WhatsApp + modal discreto de personalização + foto de perfil)
+    document.getElementById("btn-ia-config-discreto").addEventListener("click", abrirModalConfigIA);
+    document.getElementById("btn-wa-perfil").addEventListener("click", abrirModalConfigIA);
     document.getElementById("form-ia-config").addEventListener("submit", salvarConfigIA);
     document.getElementById("btn-restaurar-ia-config").addEventListener("click", restaurarConfigIAPadrao);
+    document.getElementById("btn-limpar-chat-ia").addEventListener("click", limparConversaIA);
+
+    const iaFotoInput = document.getElementById("ia-foto-perfil-input");
+    document.getElementById("btn-escolher-foto-ia").addEventListener("click", () => iaFotoInput.click());
+    iaFotoInput.addEventListener("change", (e) => {
+      const arq = e.target.files?.[0];
+      if (!arq) return;
+      if (state.iaFotoPreviewObjectUrl) {
+        URL.revokeObjectURL(state.iaFotoPreviewObjectUrl);
+      }
+      state.iaFotoArquivoPendente = arq;
+      state.iaRemoverFotoPendente = false;
+      state.iaFotoPreviewObjectUrl = URL.createObjectURL(arq);
+      atualizarPreviewFotoIA(state.iaFotoPreviewObjectUrl, document.getElementById("ia-cfg-nome").value);
+    });
+    document.getElementById("btn-remover-foto-ia").addEventListener("click", () => {
+      if (state.iaFotoPreviewObjectUrl) {
+        URL.revokeObjectURL(state.iaFotoPreviewObjectUrl);
+        state.iaFotoPreviewObjectUrl = null;
+      }
+      state.iaFotoArquivoPendente = null;
+      state.iaRemoverFotoPendente = true;
+      iaFotoInput.value = "";
+      atualizarPreviewFotoIA(null, document.getElementById("ia-cfg-nome").value);
+    });
+
+    const horaInicial = document.getElementById("ia-saudacao-hora");
+    if (horaInicial) horaInicial.textContent = horaAtualCurta();
+
     document.querySelectorAll("[data-ia-prompt]").forEach((btn) => {
       btn.addEventListener("click", () => enviarMensagemIA(btn.dataset.iaPrompt));
     });

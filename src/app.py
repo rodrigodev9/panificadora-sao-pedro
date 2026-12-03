@@ -207,6 +207,7 @@ def inicializar_banco() -> None:
                 nome TEXT NOT NULL,
                 papel TEXT NOT NULL,
                 personalidade TEXT NOT NULL,
+                foto_url TEXT,
                 atualizado_em TEXT NOT NULL
             );
 
@@ -276,6 +277,12 @@ def inicializar_banco() -> None:
         }
         if "foto_url" not in colunas_prod:
             conn.execute("ALTER TABLE produtos ADD COLUMN foto_url TEXT")
+
+        colunas_ia = {
+            r[1] for r in conn.execute("PRAGMA table_info(config_ia)").fetchall()
+        }
+        if "foto_url" not in colunas_ia:
+            conn.execute("ALTER TABLE config_ia ADD COLUMN foto_url TEXT")
 
         conn.execute(
             """
@@ -1660,12 +1667,14 @@ def carregar_config_ia(conn: sqlite3.Connection) -> dict[str, Any]:
     if not row:
         return {
             **IA_CONFIG_PADRAO,
+            "foto_url": None,
             "atualizado_em": agora_iso(),
         }
     return {
         "nome": row["nome"],
         "papel": row["papel"],
         "personalidade": row["personalidade"],
+        "foto_url": row["foto_url"] if "foto_url" in row.keys() else None,
         "atualizado_em": row["atualizado_em"],
     }
 
@@ -1749,6 +1758,54 @@ def restaurar_config_ia():
     finally:
         conn.close()
 
+    criar_backup_diario()
+    return {**cfg, "padrao": IA_CONFIG_PADRAO}
+
+
+@app.post("/api/ia/config/foto")
+async def enviar_foto_perfil_ia(file: UploadFile = File(...)):
+    conteudo = await file.read()
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="Selecione uma imagem válida.")
+    if len(conteudo) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Imagem muito grande (máximo 15 MB).")
+
+    conn = obter_conexao()
+    try:
+        atual = carregar_config_ia(conn)
+        foto_antiga = atual.get("foto_url")
+        nova_url = _salvar_foto_otimizada("perfil-bruna", conteudo)
+
+        conn.execute(
+            "UPDATE config_ia SET foto_url = ?, atualizado_em = ? WHERE id = 1",
+            (nova_url, agora_iso()),
+        )
+        conn.commit()
+        cfg = carregar_config_ia(conn)
+    finally:
+        conn.close()
+
+    _remover_arquivo_foto(foto_antiga)
+    criar_backup_diario()
+    return {**cfg, "padrao": IA_CONFIG_PADRAO}
+
+
+@app.delete("/api/ia/config/foto")
+def remover_foto_perfil_ia():
+    conn = obter_conexao()
+    try:
+        atual = carregar_config_ia(conn)
+        foto_antiga = atual.get("foto_url")
+        conn.execute(
+            "UPDATE config_ia SET foto_url = NULL, atualizado_em = ? WHERE id = 1",
+            (agora_iso(),),
+        )
+        conn.commit()
+        cfg = carregar_config_ia(conn)
+    finally:
+        conn.close()
+
+    _remover_arquivo_foto(foto_antiga)
     criar_backup_diario()
     return {**cfg, "padrao": IA_CONFIG_PADRAO}
 
