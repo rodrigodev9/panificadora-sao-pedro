@@ -9,7 +9,7 @@ services:
         value: America/Sao_Paulo
       - key: SUPABASE_URL
         sync: false
-      - key: SUPABASE_SERVICE_KEY
+      - key: SUPABASE_SECRET_KEY
         sync: false
       - key: GEMINI_API_KEY
         sync: false

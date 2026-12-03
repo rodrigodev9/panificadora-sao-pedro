@@ -2770,10 +2770,13 @@ class SupabaseStore(PadariaStoreBase):
     def _headers(self, prefer: Optional[str] = None) -> dict[str, str]:
         h = {
             "apikey": self.service_key,
-            "Authorization": f"Bearer {self.service_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
+        # Chaves novas (sb_secret_...) são opacas (não-JWT) e vão APENAS no header apikey.
+        # Chaves legadas (service_role JWT: eyJ...) exigem também Authorization: Bearer.
+        if not self.service_key.startswith("sb_") and self.service_key.count(".") == 2:
+            h["Authorization"] = f"Bearer {self.service_key}"
         if prefer:
             h["Prefer"] = prefer
         return h
@@ -3813,7 +3816,12 @@ def criar_store() -> PadariaStoreBase:
 
     # 1. Prioridade: Supabase (HTTPS, 100% gratuito sem cartão no Render)
     sb_url = (os.getenv("SUPABASE_URL") or "").strip()
-    sb_key = (os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_KEY") or "").strip()
+    sb_key = (
+        os.getenv("SUPABASE_SECRET_KEY")
+        or os.getenv("SUPABASE_SERVICE_KEY")
+        or os.getenv("SUPABASE_KEY")
+        or ""
+    ).strip()
     if sb_url and sb_key:
         print(f"[DB] Conectado ao Supabase ({sb_url}).")
         return SupabaseStore(sb_url, sb_key)

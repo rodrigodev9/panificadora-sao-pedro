@@ -51,11 +51,27 @@ def _otimizar_jpeg_quadrado(conteudo: bytes) -> bytes:
 
 def _supabase_cfg() -> Optional[tuple[str, str, str]]:
     url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
-    key = (os.getenv("SUPABASE_SERVICE_KEY") or os.getenv("SUPABASE_KEY") or "").strip()
+    key = (
+        os.getenv("SUPABASE_SECRET_KEY")
+        or os.getenv("SUPABASE_SERVICE_KEY")
+        or os.getenv("SUPABASE_KEY")
+        or ""
+    ).strip()
     if not url or not key:
         return None
     bucket = (os.getenv("SUPABASE_STORAGE_BUCKET") or "fotos-produtos").strip()
     return url, key, bucket
+
+
+def _supabase_auth_headers(key: str, extra: Optional[dict[str, str]] = None) -> dict[str, str]:
+    headers: dict[str, str] = {"apikey": key}
+    # Chaves novas (sb_secret_...) são opacas (não-JWT) e devem ir apenas no header apikey.
+    # Chaves legadas (service_role JWT) precisam também de Authorization: Bearer.
+    if not key.startswith("sb_") and key.count(".") == 2:
+        headers["Authorization"] = f"Bearer {key}"
+    if extra:
+        headers.update(extra)
+    return headers
 
 
 def _obter_bucket_firebase() -> Optional[Any]:
@@ -96,12 +112,10 @@ def salvar_foto(prefixo: str, conteudo: bytes) -> str:
         resp = _http().post(
             f"{url}/storage/v1/object/{bucket}/{nome_arq}",
             content=jpeg_bytes,
-            headers={
-                "apikey": key,
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "image/jpeg",
-                "x-upsert": "true",
-            },
+            headers=_supabase_auth_headers(
+                key,
+                {"Content-Type": "image/jpeg", "x-upsert": "true"},
+            ),
         )
         if resp.status_code >= 400:
             raise HTTPException(
@@ -131,7 +145,7 @@ def ler_foto(nome_arq: str) -> Optional[bytes]:
         url, key, bucket = sb
         resp = _http().get(
             f"{url}/storage/v1/object/{bucket}/{nome_arq}",
-            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            headers=_supabase_auth_headers(key),
         )
         if resp.status_code == 200:
             return resp.content
@@ -161,7 +175,7 @@ def remover_foto(foto_url: Optional[str]) -> None:
         try:
             _http().delete(
                 f"{url}/storage/v1/object/{bucket}/{nome_arq}",
-                headers={"apikey": key, "Authorization": f"Bearer {key}"},
+                headers=_supabase_auth_headers(key),
             )
         except Exception:
             pass

@@ -23,7 +23,7 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 - **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com **Perfis de Acesso** (**Produção** sem senha com 3 abas operacionais e **Patroa** protegido por PIN com todas as **5 abas**: **Produção**, **Encomendas**, **Catálogo**, **Resumo** e **Bruna**).
 - **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:${PORT:-8000}`) em `src/app.py`, camada de persistência em `src/db.py`, armazenamento de fotos em `src/storage.py` e módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
 - **Banco de Dados (Nuvem Gratuita + Alternativa Firestore + Fallback Local):**
-  - **Supabase — PostgreSQL via PostgREST HTTPS** (`SupabaseStore` em `src/db.py`, **opção principal 100% gratuita sem cartão de crédito**): ativado automaticamente quando `SUPABASE_URL` e `SUPABASE_SERVICE_KEY` estiverem configurados; schema completo em `supabase_schema.sql` (com RLS ativado para proteger contra acesso público `anon`).
+  - **Supabase — PostgreSQL via PostgREST HTTPS** (`SupabaseStore` em `src/db.py`, **opção principal 100% gratuita sem cartão de crédito**): ativado automaticamente quando `SUPABASE_URL` e `SUPABASE_SECRET_KEY` (ou a variável legada `SUPABASE_SERVICE_KEY`) estiverem configurados; compatível tanto com as novas chaves `sb_secret_...` (enviadas somente no header `apikey`) quanto com chaves JWT legadas `service_role`; schema completo em `supabase_schema.sql` (com RLS ativado para proteger contra acesso público `anon`).
   - **Firebase Cloud Firestore** (`FirestoreStore` em `src/db.py`, alternativa opcional): ativado quando não houver Supabase e houver credenciais do Firebase (`GOOGLE_APPLICATION_CREDENTIALS`, `FIREBASE_CREDENTIALS_JSON` ou ADC no Cloud Run).
   - **Fallback SQLite local** (`SQLiteStore` em `dados/padaria.db`, modo WAL + backups diários rotativos em `backups/`): usado automaticamente no computador local quando nenhum banco em nuvem estiver configurado.
   - Em todos os bancos, o catálogo inicial de **59 produtos** de `dados/catalogo_base.json` é populado automaticamente caso a tabela/coleção `produtos` esteja vazia, sempre com contagem estrita em **unidades e telas (zero uso de kg)** e armazenando apenas `foto_url` leve (sem binários pesados no banco).
@@ -35,7 +35,7 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 - **Segredos e Variáveis de Ambiente (`.env`, bloqueado no `.gitignore`):**
   - `GEMINI_API_KEY` — chave da API do Google Gemini (usada pela Bruna);
   - `SUPABASE_URL` — Project URL do projeto no Supabase (ex.: `https://xxxx.supabase.co`);
-  - `SUPABASE_SERVICE_KEY` — chave `service_role` do Supabase (uso exclusivo no servidor, nunca exposta no navegador);
+  - `SUPABASE_SECRET_KEY` — chave secreta (`sb_secret_...` no novo painel do Supabase; também aceita `SUPABASE_SERVICE_KEY` para a chave legada `service_role`, uso exclusivo no servidor);
   - `SUPABASE_STORAGE_BUCKET` — nome do bucket privado de fotos no Supabase Storage (padrão: `fotos-produtos`);
   - *(Alternativa opcional Firebase)* `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET`, `GOOGLE_APPLICATION_CREDENTIALS`, `FIREBASE_CREDENTIALS_JSON`, `USE_FIRESTORE`.
   - Arquivos JSON de credenciais (`*firebase-adminsdk*.json`, `serviceAccount*.json`, `credenciais/`, etc.) também estão bloqueados no `.gitignore` e `.dockerignore`.
@@ -206,8 +206,8 @@ Projeto Padaria/
 
 ### 2026-12-03 — Suporte Completo ao Supabase (Banco + Storage) e Deploy Gratuito no Render (Sem Cartão)
 - Criado `supabase_schema.sql` com as 8 tabelas PostgreSQL equivalentes (`produtos`, `producao_diaria`, `fornadas`, `encomendas_avulsas`, `empresas_recorrentes`, `cronogramas_diarios`, `config_ia`, `config_sistema`), Row Level Security (RLS) ativado contra acesso público `anon` e criação automática do bucket privado `fotos-produtos`.
-- Implementado `SupabaseStore` em `src/db.py` via PostgREST HTTPS (`httpx`), priorizando automaticamente **Supabase -> Cloud Firestore -> SQLite local**, com carga inicial dos 59 produtos, soma de fornadas em unidades e telas (zero kg), Desfazer, encomendas/empresas, estatísticas e configurações de IA/Alarme/PIN.
-- Adicionado suporte ao **Supabase Storage** em `src/storage.py` (upload/leitura/remoção HTTPS no bucket privado `fotos-produtos`), mantendo fallback para Firebase Storage e pasta local.
+- Implementado `SupabaseStore` em `src/db.py` via PostgREST HTTPS (`httpx`), priorizando automaticamente **Supabase -> Cloud Firestore -> SQLite local**, com suporte tanto às novas chaves **`SUPABASE_SECRET_KEY` (`sb_secret_...`, header `apikey`)** quanto às legadas `SUPABASE_SERVICE_KEY` (`service_role` JWT), carga inicial dos 59 produtos, soma de fornadas em unidades e telas (zero kg), Desfazer, encomendas/empresas, estatísticas e configurações de IA/Alarme/PIN.
+- Adicionado suporte ao **Supabase Storage** em `src/storage.py` (upload/leitura/remoção HTTPS no bucket privado `fotos-produtos`, compatível com `sb_secret_...` e `service_role`), mantendo fallback para Firebase Storage e pasta local.
 - Criado `render.yaml` para deploy 100% gratuito no Render (`runtime: docker`, `plan: free`, `healthCheckPath: /api/health`), adicionado `httpx` explícito em `requirements.txt` e atualizado `.env.example`.
 
 ### 2026-12-03 — Deploy Google Cloud Run + Firebase Storage para Fotos
