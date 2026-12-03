@@ -11,6 +11,9 @@
     "Sábado",
   ];
 
+  const SVG_TRASH = `<svg class="btn-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`;
+  const SVG_IMG_EMPTY = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>`;
+
   // Estado Global
   const state = {
     tab: "producao",
@@ -522,7 +525,7 @@
       listaEl.innerHTML = `
         <div class="empty-state">
           <h3>Nenhum produto selecionado para este dia</h3>
-          <p>Toque em <strong>+ Produtos do Dia</strong> ou use <strong>📷 Foto</strong> para marcar os itens da produção.</p>
+          <p>Toque em <strong>+ Produtos do Dia</strong> ou use <strong>Ler Folha</strong> para marcar os itens da produção.</p>
         </div>
       `;
       return;
@@ -571,7 +574,7 @@
             </button>
             <div class="prod-row-actions">
               ${btnMaisTela}
-              <button type="button" class="quick-del-btn" data-quick-del="${escapeHtml(p.id)}" aria-label="Remover ${escapeHtml(p.nome)} do dia" title="Remover do dia">🗑</button>
+              <button type="button" class="quick-del-btn" data-quick-del="${escapeHtml(p.id)}" aria-label="Remover ${escapeHtml(p.nome)} do dia" title="Remover do dia">${SVG_TRASH}</button>
             </div>
           </div>
         `;
@@ -878,7 +881,7 @@
             </div>
             <div class="fornada-item-acoes">
               <button type="button" class="mini-btn" data-edit-fornada="${f.id}">Editar</button>
-              <button type="button" class="mini-btn mini-btn-danger" data-del-fornada="${f.id}">🗑</button>
+              <button type="button" class="mini-btn mini-btn-danger" data-del-fornada="${f.id}" aria-label="Excluir fornada">${SVG_TRASH}</button>
             </div>
           </div>
         `;
@@ -1098,7 +1101,7 @@
 
         const thumbHtml = p.foto_url
           ? `<img class="prod-thumb" src="${escapeHtml(p.foto_url)}" alt="${escapeHtml(p.nome)}" loading="lazy" />`
-          : `<span class="prod-thumb-placeholder" aria-hidden="true">📷</span>`;
+          : `<span class="prod-thumb-placeholder" aria-hidden="true">${SVG_IMG_EMPTY}</span>`;
 
         return `
           <button type="button" class="prod-card ${p.ativo ? "" : "inativo"}" data-edit-prod="${escapeHtml(p.id)}">
@@ -1166,7 +1169,7 @@
 
     limparFotoPendenteModal();
     state.confirmarExcluirProdArmado = false;
-    btnExcluir.textContent = "🗑 Excluir Produto do Catálogo";
+    btnExcluir.textContent = "Excluir Produto do Catálogo";
 
     if (produtoId) {
       const p = state.catalogo.find((x) => x.id === produtoId);
@@ -1304,9 +1307,9 @@
   }
 
   function rotuloPrioridade(prio) {
-    if (prio === "alta") return "🔴 Alta";
-    if (prio === "baixa") return "⚪ Baixa";
-    return "🟡 Normal";
+    if (prio === "alta") return "Alta";
+    if (prio === "baixa") return "Baixa";
+    return "Normal";
   }
 
   function rotuloPagamento(status) {
@@ -1395,7 +1398,7 @@
       listaEl.innerHTML = `
         <div class="empty-state">
           <h3>Nenhuma encomenda neste filtro</h3>
-          <p>Toque em <strong>+ Novo Talão</strong>, <strong>📷 Talão</strong> ou cadastre uma empresa fixa em <strong>Empresas Fixas</strong>.</p>
+          <p>Toque em <strong>+ Novo Talão</strong>, <strong>Ler Talão</strong> ou cadastre uma empresa fixa em <strong>Empresas Fixas</strong>.</p>
         </div>
       `;
       return;
@@ -1448,18 +1451,18 @@
             : `<button type="button" class="mini-btn mini-btn-success" data-enc-toggle-conc="${enc.id}" data-conc="1">✓ Entregue</button>`;
           const btnPago =
             enc.status_pagamento !== "pago"
-              ? `<button type="button" class="mini-btn" data-enc-marcar-pago="${enc.id}">💰 Pago</button>`
+              ? `<button type="button" class="mini-btn" data-enc-marcar-pago="${enc.id}">✓ Pago</button>`
               : "";
           const btnPrio =
             !enc.concluida && enc.prioridade !== "alta"
-              ? `<button type="button" class="mini-btn" data-enc-subir-prio="${enc.id}">🔴 Alta</button>`
+              ? `<button type="button" class="mini-btn" data-enc-subir-prio="${enc.id}">↑ Alta</button>`
               : "";
           acoesHtml = `
             ${btnEntregue}
             ${btnPago}
             ${btnPrio}
             <button type="button" class="mini-btn" data-enc-editar="${enc.id}">Editar</button>
-            <button type="button" class="mini-btn mini-btn-danger" data-enc-excluir="${enc.id}">🗑</button>
+            <button type="button" class="mini-btn mini-btn-danger" data-enc-excluir="${enc.id}" aria-label="Excluir encomenda">${SVG_TRASH}</button>
           `;
         } else {
           const btnEntregue = enc.concluida
@@ -1526,7 +1529,7 @@
     const container = document.getElementById("enc-itens-container");
     container.innerHTML = "";
     state.confirmarExcluirEncArmado = false;
-    btnEx.textContent = "🗑 Excluir Encomenda";
+    btnEx.textContent = "Excluir Encomenda";
 
     const dados = encExistente || prefill;
     if (encExistente) {
@@ -1709,7 +1712,7 @@
     const titulo = document.getElementById("titulo-modal-empresa");
     const btnEx = document.getElementById("btn-excluir-empresa");
     state.confirmarExcluirEmpArmado = false;
-    btnEx.textContent = "🗑 Excluir Empresa";
+    btnEx.textContent = "Excluir Empresa";
 
     if (emp) {
       titulo.textContent = "Editar Empresa Fixa";

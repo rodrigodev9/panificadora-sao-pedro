@@ -160,15 +160,24 @@ Projeto Padaria/
     ├── app.py                       # Backend FastAPI + SQLite + Estatísticas + Desfazer + rotas IA
     ├── ia.py                        # Integração Gemini API (chat, comandos JSON e leitura de fotos)
     └── static/
-        ├── index.html               # Interface mobile-first com 4 abas (Produção, Catálogo, Resumo/Estatísticas, IA)
+        ├── index.html               # Interface mobile-first com 5 abas e logo oficial
         ├── styles.css               # Estilos com a paleta oficial Panificadora São Pedro
-        ├── app.js                   # Lógica de Produção rápida, Exclusão/Desfazer, Estatísticas e Chat/Foto IA
-        └── manifest.json            # Manifesto PWA
+        ├── app.js                   # Lógica de Produção, Encomendas, Catálogo, Resumo/Estatísticas e Bruna
+        ├── logo.png                 # Logo oficial Panificadora São Pedro otimizada (Café Torrado, fundo transparente)
+        ├── icon-192.png             # Ícone PWA 192×192 na paleta oficial
+        ├── icon-512.png             # Ícone PWA 512×512 na paleta oficial
+        └── manifest.json            # Manifesto PWA com ícones oficiais
 ```
 
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Logo Oficial Panificadora São Pedro + Polimento Visual com Ícones SVG
+- Aplicada a logo oficial (`Logo.png`, arquivada também em `referencias/identidade/Logo.png`):
+  - Gerada versão otimizada transparente em Café Torrado (`src/static/logo.png`) aplicada no cabeçalho fixo do app.
+  - Gerados ícones PWA e favicon oficiais (`src/static/icon-192.png` e `src/static/icon-512.png`) integrados em `index.html` e `manifest.json`.
+- Substituídos todos os emojis brutos de câmera, lixeira, pagamento e prioridades por ícones vetoriais SVG limpos e consistentes (botões **Ler Folha**, **Ler Talão**, **Ler Foto do Bilhete Mensal**, câmera no chat da Bruna, botões de upload/exclusão e placeholders de foto no Catálogo).
 
 ### 2026-12-03 — Chat Estilo WhatsApp, Foto de Perfil da Bruna e Personalização Discreta
 - Adicionada coluna `foto_url` em `config_ia` (migração automática) e endpoints `POST /api/ia/config/foto` e `DELETE /api/ia/config/foto` com otimização automática em `dados/fotos_produtos/`.
