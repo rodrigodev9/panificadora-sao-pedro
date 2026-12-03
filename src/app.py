@@ -20,6 +20,7 @@ import ia as modulo_ia
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DADOS_DIR = BASE_DIR / "dados"
+FOTOS_DIR = DADOS_DIR / "fotos_produtos"
 DB_PATH = DADOS_DIR / "padaria.db"
 CATALOGO_JSON_PATH = DADOS_DIR / "catalogo_base.json"
 BACKUPS_DIR = BASE_DIR / "backups"
@@ -153,6 +154,7 @@ def inicializar_banco() -> None:
                 categoria TEXT NOT NULL,
                 modo_padrao TEXT NOT NULL CHECK (modo_padrao IN ('tela', 'unidade')) DEFAULT 'unidade',
                 unidades_por_tela INTEGER CHECK (unidades_por_tela IS NULL OR unidades_por_tela > 0),
+                foto_url TEXT,
                 ativo INTEGER NOT NULL DEFAULT 1,
                 ordem INTEGER NOT NULL DEFAULT 0,
                 criado_em TEXT NOT NULL,
@@ -195,6 +197,13 @@ def inicializar_banco() -> None:
                 ON fornadas(data, produto_id);
             """
         )
+
+        # Migração segura: adiciona coluna foto_url em bancos já existentes
+        colunas_prod = {
+            r[1] for r in conn.execute("PRAGMA table_info(produtos)").fetchall()
+        }
+        if "foto_url" not in colunas_prod:
+            conn.execute("ALTER TABLE produtos ADD COLUMN foto_url TEXT")
 
         total_existente = conn.execute("SELECT COUNT(*) FROM produtos").fetchone()[0]
         if total_existente == 0 and CATALOGO_JSON_PATH.exists():
@@ -351,9 +360,53 @@ def serializar_produto(row: sqlite3.Row) -> dict:
         "categoria": row["categoria"],
         "modo_padrao": row["modo_padrao"],
         "unidades_por_tela": row["unidades_por_tela"],
+        "foto_url": row["foto_url"] if "foto_url" in row.keys() else None,
         "ativo": bool(row["ativo"]),
         "ordem": row["ordem"],
     }
+
+
+def _remover_arquivo_foto(foto_url: Optional[str]) -> None:
+    if not foto_url or not foto_url.startswith("/fotos-produtos/"):
+        return
+    nome_arq = Path(foto_url).name
+    caminho = FOTOS_DIR / nome_arq
+    try:
+        if caminho.exists() and caminho.is_file():
+            caminho.unlink()
+    except OSError:
+        pass
+
+
+def _salvar_foto_otimizada(produto_id: str, conteudo: bytes) -> str:
+    """Corrige rotação EXIF, recorta quadrado central (480x480) e salva JPEG leve."""
+    import io
+    from PIL import Image, ImageOps
+
+    FOTOS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        img = Image.open(io.BytesIO(conteudo))
+        img = ImageOps.exif_transpose(img)
+        if img.mode != "RGB":
+            fundo = Image.new("RGB", img.size, (246, 232, 213))
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                img_rgba = img.convert("RGBA")
+                fundo.paste(img_rgba, mask=img_rgba.split()[-1])
+                img = fundo
+            else:
+                img = img.convert("RGB")
+        img = ImageOps.fit(img, (480, 480), method=Image.Resampling.LANCZOS)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Arquivo de imagem inválido. Envie JPG, PNG ou WEBP.",
+        ) from exc
+
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
+    nome_arq = f"{produto_id}_{stamp}.jpg"
+    destino = FOTOS_DIR / nome_arq
+    img.save(destino, format="JPEG", quality=84, optimize=True)
+    return f"/fotos-produtos/{nome_arq}"
 
 
 def serializar_fornada(row: sqlite3.Row) -> dict:
@@ -862,7 +915,9 @@ app = FastAPI(
 )
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
+FOTOS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/fotos-produtos", StaticFiles(directory=FOTOS_DIR), name="fotos-produtos")
 
 
 @app.get("/", include_in_schema=False)
@@ -1020,17 +1075,82 @@ def atualizar_produto(produto_id: str, payload: ProdutoUpdate):
 def excluir_produto(produto_id: str):
     conn = obter_conexao()
     try:
-        atual = conn.execute("SELECT id, nome FROM produtos WHERE id = ?", (produto_id,)).fetchone()
+        atual = conn.execute(
+            "SELECT id, nome, foto_url FROM produtos WHERE id = ?",
+            (produto_id,),
+        ).fetchone()
         if not atual:
             raise HTTPException(status_code=404, detail="Produto não encontrado.")
 
+        foto_antiga = atual["foto_url"]
         conn.execute("DELETE FROM produtos WHERE id = ?", (produto_id,))
         conn.commit()
     finally:
         conn.close()
 
+    _remover_arquivo_foto(foto_antiga)
     criar_backup_diario()
     return {"excluido": True, "produto_id": produto_id, "nome": atual["nome"]}
+
+
+@app.post("/api/produtos/{produto_id}/foto")
+async def enviar_foto_produto(produto_id: str, file: UploadFile = File(...)):
+    conteudo = await file.read()
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="Selecione uma imagem válida.")
+    if len(conteudo) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Imagem muito grande (máximo 15 MB).")
+
+    conn = obter_conexao()
+    try:
+        atual = conn.execute(
+            "SELECT id, foto_url FROM produtos WHERE id = ?",
+            (produto_id,),
+        ).fetchone()
+        if not atual:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+
+        foto_antiga = atual["foto_url"]
+        nova_url = _salvar_foto_otimizada(produto_id, conteudo)
+
+        conn.execute(
+            "UPDATE produtos SET foto_url = ?, atualizado_em = ? WHERE id = ?",
+            (nova_url, agora_iso(), produto_id),
+        )
+        conn.commit()
+        atualizado = conn.execute("SELECT * FROM produtos WHERE id = ?", (produto_id,)).fetchone()
+    finally:
+        conn.close()
+
+    _remover_arquivo_foto(foto_antiga)
+    criar_backup_diario()
+    return serializar_produto(atualizado)
+
+
+@app.delete("/api/produtos/{produto_id}/foto")
+def remover_foto_produto(produto_id: str):
+    conn = obter_conexao()
+    try:
+        atual = conn.execute(
+            "SELECT id, foto_url FROM produtos WHERE id = ?",
+            (produto_id,),
+        ).fetchone()
+        if not atual:
+            raise HTTPException(status_code=404, detail="Produto não encontrado.")
+
+        foto_antiga = atual["foto_url"]
+        conn.execute(
+            "UPDATE produtos SET foto_url = NULL, atualizado_em = ? WHERE id = ?",
+            (agora_iso(), produto_id),
+        )
+        conn.commit()
+        atualizado = conn.execute("SELECT * FROM produtos WHERE id = ?", (produto_id,)).fetchone()
+    finally:
+        conn.close()
+
+    _remover_arquivo_foto(foto_antiga)
+    criar_backup_diario()
+    return serializar_produto(atualizado)
 
 
 # ---------------------------------------------------------------------------

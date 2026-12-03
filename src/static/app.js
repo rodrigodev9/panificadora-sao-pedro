@@ -39,6 +39,9 @@
     // Modal Produto
     prodModoPadrao: "unidade",
     confirmarExcluirProdArmado: false,
+    prodFotoArquivoPendente: null,
+    prodFotoPreviewObjectUrl: null,
+    prodRemoverFotoPendente: false,
 
     // IA
     iaHistorico: [],
@@ -331,9 +334,14 @@
             ? `<button type="button" class="quick-plus-btn" data-quick-tela="${escapeHtml(p.id)}" title="Somar +1 tela (${p.unidades_por_tela} un)">+1 tela</button>`
             : "";
 
+        const thumbHtml = p.foto_url
+          ? `<img class="prod-thumb" src="${escapeHtml(p.foto_url)}" alt="${escapeHtml(p.nome)}" loading="lazy" />`
+          : "";
+
         return `
           <div class="prod-row-wrap ${lancado ? "lancado" : ""}">
             <button type="button" class="prod-row-main" data-open-fornada="${escapeHtml(p.id)}">
+              ${thumbHtml}
               <div class="prod-info">
                 <p class="prod-nome">${escapeHtml(p.nome)}</p>
                 <div class="prod-meta">
@@ -449,8 +457,13 @@
             ? `<span class="tag tag-tela">${itemDia.total_unidades} un lançadas</span>`
             : "";
 
+        const thumbHtml = p.foto_url
+          ? `<img class="prod-thumb prod-thumb-sm" src="${escapeHtml(p.foto_url)}" alt="${escapeHtml(p.nome)}" loading="lazy" />`
+          : "";
+
         return `
           <button type="button" class="seletor-row ${selecionado ? "selecionado" : ""}" data-toggle-prod="${escapeHtml(p.id)}">
+            ${thumbHtml}
             <div class="prod-info">
               <p class="prod-nome">${escapeHtml(p.nome)}</p>
               <div class="prod-meta">
@@ -503,6 +516,15 @@
 
     const p = item.produto;
     document.getElementById("fornada-produto-nome").textContent = p.nome;
+    const fotoHeader = document.getElementById("fornada-produto-foto");
+    if (p.foto_url) {
+      fotoHeader.src = p.foto_url;
+      fotoHeader.alt = p.nome;
+      fotoHeader.classList.remove("hidden");
+    } else {
+      fotoHeader.removeAttribute("src");
+      fotoHeader.classList.add("hidden");
+    }
     atualizarCabecalhoModalFornada(item);
 
     definirModoFornada(p.modo_padrao || "unidade");
@@ -852,8 +874,13 @@
           ? `<span class="qty-badge positivo">${p.unidades_por_tela} un/tela</span>`
           : `<span class="qty-badge">${p.modo_padrao === "tela" ? "Definir/tela" : "Unidade"}</span>`;
 
+        const thumbHtml = p.foto_url
+          ? `<img class="prod-thumb" src="${escapeHtml(p.foto_url)}" alt="${escapeHtml(p.nome)}" loading="lazy" />`
+          : `<span class="prod-thumb-placeholder" aria-hidden="true">📷</span>`;
+
         return `
           <button type="button" class="prod-card ${p.ativo ? "" : "inativo"}" data-edit-prod="${escapeHtml(p.id)}">
+            ${thumbHtml}
             <div class="prod-info">
               <p class="prod-nome">${escapeHtml(p.nome)}</p>
               <div class="prod-meta">
@@ -878,6 +905,34 @@
     document.getElementById("prod-modo-unidade").classList.toggle("active", modo === "unidade");
   }
 
+  function atualizarPreviewFotoProduto(url) {
+    const img = document.getElementById("prod-foto-preview");
+    const placeholder = document.getElementById("prod-foto-placeholder");
+    const btnRemover = document.getElementById("btn-remover-foto-prod");
+
+    if (url) {
+      img.src = url;
+      img.classList.remove("hidden");
+      placeholder.classList.add("hidden");
+      btnRemover.classList.remove("hidden");
+    } else {
+      img.removeAttribute("src");
+      img.classList.add("hidden");
+      placeholder.classList.remove("hidden");
+      btnRemover.classList.add("hidden");
+    }
+  }
+
+  function limparFotoPendenteModal() {
+    if (state.prodFotoPreviewObjectUrl) {
+      URL.revokeObjectURL(state.prodFotoPreviewObjectUrl);
+      state.prodFotoPreviewObjectUrl = null;
+    }
+    state.prodFotoArquivoPendente = null;
+    state.prodRemoverFotoPendente = false;
+    document.getElementById("prod-foto-input").value = "";
+  }
+
   function abrirModalProduto(produtoId = null) {
     const titulo = document.getElementById("titulo-modal-produto");
     const idInput = document.getElementById("prod-id");
@@ -887,6 +942,7 @@
     const ativoInput = document.getElementById("prod-ativo");
     const btnExcluir = document.getElementById("btn-excluir-produto-catalogo");
 
+    limparFotoPendenteModal();
     state.confirmarExcluirProdArmado = false;
     btnExcluir.textContent = "🗑 Excluir Produto do Catálogo";
 
@@ -900,6 +956,7 @@
       unTelaInput.value = p.unidades_por_tela ?? "";
       ativoInput.checked = p.ativo;
       definirModoProdutoModal(p.modo_padrao || "unidade");
+      atualizarPreviewFotoProduto(p.foto_url || null);
       btnExcluir.classList.remove("hidden");
     } else {
       titulo.textContent = "Novo Produto";
@@ -909,6 +966,7 @@
       unTelaInput.value = "";
       ativoInput.checked = true;
       definirModoProdutoModal("unidade");
+      atualizarPreviewFotoProduto(null);
       btnExcluir.classList.add("hidden");
     }
 
@@ -934,8 +992,9 @@
     }
 
     try {
+      let produtoSalvo;
       if (id) {
-        await apiFetch(`/api/produtos/${encodeURIComponent(id)}`, {
+        produtoSalvo = await apiFetch(`/api/produtos/${encodeURIComponent(id)}`, {
           method: "PUT",
           body: JSON.stringify({
             nome,
@@ -946,9 +1005,8 @@
             ativo,
           }),
         });
-        showToast("Produto atualizado!", "success");
       } else {
-        await apiFetch("/api/produtos", {
+        produtoSalvo = await apiFetch("/api/produtos", {
           method: "POST",
           body: JSON.stringify({
             nome,
@@ -958,12 +1016,27 @@
             ativo,
           }),
         });
-        showToast("Produto cadastrado!", "success");
       }
 
-      await carregarCatalogo();
+      const alvoId = produtoSalvo.id;
+      if (state.prodFotoArquivoPendente) {
+        const fd = new FormData();
+        fd.append("file", state.prodFotoArquivoPendente);
+        await apiFetch(`/api/produtos/${encodeURIComponent(alvoId)}/foto`, {
+          method: "POST",
+          body: fd,
+        });
+      } else if (state.prodRemoverFotoPendente && id) {
+        await apiFetch(`/api/produtos/${encodeURIComponent(alvoId)}/foto`, {
+          method: "DELETE",
+        });
+      }
+
+      limparFotoPendenteModal();
+      await Promise.all([carregarCatalogo(), carregarProducao()]);
       renderCatalogo();
       fecharModal("modal-produto");
+      showToast(id ? "Produto atualizado!" : "Produto cadastrado!", "success");
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -1029,8 +1102,12 @@
     listaEl.innerHTML = r.itens
       .map((item) => {
         const sub = descreverTelasSoltos(item.total_telas, item.total_soltos, item.qtd_fornadas);
+        const thumbHtml = item.produto.foto_url
+          ? `<img class="prod-thumb prod-thumb-sm" src="${escapeHtml(item.produto.foto_url)}" alt="${escapeHtml(item.produto.nome)}" loading="lazy" />`
+          : "";
         return `
           <div class="resumo-row">
+            ${thumbHtml}
             <div class="prod-info">
               <p class="prod-nome">${escapeHtml(item.produto.nome)}</p>
               <div class="prod-meta">
@@ -1584,6 +1661,31 @@
     document.getElementById("prod-modo-unidade").addEventListener("click", () => definirModoProdutoModal("unidade"));
     document.getElementById("form-produto").addEventListener("submit", salvarProdutoModal);
     document.getElementById("btn-excluir-produto-catalogo").addEventListener("click", excluirProdutoDoCatalogo);
+
+    // Foto do produto (upload e remoção no modal do Catálogo)
+    const prodFotoInput = document.getElementById("prod-foto-input");
+    document.getElementById("btn-escolher-foto-prod").addEventListener("click", () => prodFotoInput.click());
+    prodFotoInput.addEventListener("change", (e) => {
+      const arq = e.target.files?.[0];
+      if (!arq) return;
+      if (state.prodFotoPreviewObjectUrl) {
+        URL.revokeObjectURL(state.prodFotoPreviewObjectUrl);
+      }
+      state.prodFotoArquivoPendente = arq;
+      state.prodRemoverFotoPendente = false;
+      state.prodFotoPreviewObjectUrl = URL.createObjectURL(arq);
+      atualizarPreviewFotoProduto(state.prodFotoPreviewObjectUrl);
+    });
+    document.getElementById("btn-remover-foto-prod").addEventListener("click", () => {
+      if (state.prodFotoPreviewObjectUrl) {
+        URL.revokeObjectURL(state.prodFotoPreviewObjectUrl);
+        state.prodFotoPreviewObjectUrl = null;
+      }
+      state.prodFotoArquivoPendente = null;
+      state.prodRemoverFotoPendente = true;
+      prodFotoInput.value = "";
+      atualizarPreviewFotoProduto(null);
+    });
 
     // Resumo & Estatísticas
     document.querySelectorAll("[data-resumo-view]").forEach((btn) => {

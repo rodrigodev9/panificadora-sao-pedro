@@ -15,6 +15,7 @@ dados/producao.json
 dados/encomendas.json
 dados/cronogramas.json
 dados/*.local.json
+dados/fotos_produtos/
 backups/
 
 # Ambiente Python

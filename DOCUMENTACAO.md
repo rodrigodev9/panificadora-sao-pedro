@@ -48,6 +48,7 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
   - Opções de editar/excluir fornada individual, **Zerar hoje** e **Remover da lista de hoje** dentro do modal;
   - Exclusão de produto disponível também no modal do **Catálogo**.
 - **Soma automática de fornadas:** novas fornadas lançadas no mesmo dia somam automaticamente ao total já registrado do item.
+- **Fotos dos produtos:** cada produto do catálogo pode receber uma foto (tirada na hora pela câmera ou da galeria), otimizada automaticamente para `480×480` JPEG em `dados/fotos_produtos/` e exibida nos cards da **Produção**, **+ Produtos do Dia**, **Catálogo**, **Modal de Fornada** e **Resumo**.
 
 ### Módulo 2 — Encomendas (Cruzando Avulsas + Empresas) *(Etapa 2 — Pendente)*
 - **Talão Avulso:** cadastro manual ou por foto do talão padrão da padaria com `Nome`, `Endereço`, `Telefone`, `Data`, `Horário`, `Produtos / Quantidades`, `Valor total`, `Valor de entrada` e `Status de pagamento` (`Pago`, `Entrada paga` ou `Pagar na retirada`).
@@ -74,13 +75,13 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 ## 4. Estrutura Técnica Atual
 
 ### Tabelas SQLite (`dados/padaria.db`)
-- **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
+- **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `foto_url` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
 - **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`**.
 - **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico sincronizado com `producao_diaria`.
 
 ### Endpoints REST (`src/app.py`)
 - `GET /` | `GET /manifest.json` | `GET /api/health`
-- **Catálogo:** `GET /api/produtos` | `POST /api/produtos` | `PUT /api/produtos/{produto_id}` | `DELETE /api/produtos/{produto_id}`
+- **Catálogo:** `GET /api/produtos` | `POST /api/produtos` | `PUT /api/produtos/{produto_id}` | `DELETE /api/produtos/{produto_id}` | `POST /api/produtos/{produto_id}/foto` | `DELETE /api/produtos/{produto_id}/foto` | `GET /fotos-produtos/{arquivo}`
 - **Produção e Desfazer:**
   - `GET /api/producao/{data}`
   - `POST /api/producao/{data}/selecao/toggle`
@@ -136,6 +137,7 @@ Projeto Padaria/
 ├── backups/                         # Backups diários rotativos do SQLite (ignorado no Git)
 ├── dados/
 │   ├── catalogo_base.json           # Catálogo base com os 59 produtos
+│   ├── fotos_produtos/              # Fotos otimizadas dos produtos (ignorado no Git)
 │   └── padaria.db                   # Banco SQLite local (ignorado no Git)
 ├── referencias/
 │   ├── formularios/                 # Fotos reais dos formulários (ignorado no Git)
@@ -153,6 +155,11 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Cadastro e Exibição de Fotos nos Produtos
+- Adicionada coluna `foto_url` (com migração automática segura no SQLite) na tabela `produtos`.
+- Criados endpoints `POST /api/produtos/{produto_id}/foto` e `DELETE /api/produtos/{produto_id}/foto` com otimização automática via Pillow (correção de rotação EXIF + recorte quadrado `480×480` JPEG leve salvo em `dados/fotos_produtos/`, protegido no `.gitignore`).
+- Adicionados pré-visualização, botão **📷 Tirar / Escolher Foto** e **Remover foto** no modal de edição/criação de produto do **Catálogo**, além de miniaturas nos cards de **Produção**, **+ Produtos do Dia**, **Modal de Fornada**, **Catálogo** e **Resumo**.
 
 ### 2026-12-03 — Lançamento Simplificado, Exclusão Fácil com Desfazer, Estatísticas (Etapa 3) e IA Gemini (Etapa 4)
 - **Usabilidade de Produção e Exclusão Fácil:**

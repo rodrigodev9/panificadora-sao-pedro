@@ -357,9 +357,12 @@
   <div id="modal-fornada" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fornada-produto-nome">
     <div class="modal-sheet">
       <div class="modal-header">
-        <div>
-          <h2 id="fornada-produto-nome" class="modal-title">Produto</h2>
-          <p id="fornada-acumulado" class="modal-subtitle">Acumulado hoje: 0 un</p>
+        <div class="modal-header-media">
+          <img id="fornada-produto-foto" class="prod-thumb prod-thumb-sm hidden" alt="" />
+          <div>
+            <h2 id="fornada-produto-nome" class="modal-title">Produto</h2>
+            <p id="fornada-acumulado" class="modal-subtitle">Acumulado hoje: 0 un</p>
+          </div>
         </div>
         <button type="button" class="icon-btn-sm" data-close-modal="modal-fornada" aria-label="Fechar">✕</button>
       </div>
@@ -489,6 +492,22 @@
 
       <form id="form-produto" class="modal-body">
         <input id="prod-id" type="hidden" />
+        <input id="prod-foto-input" type="file" accept="image/*" class="hidden" />
+
+        <div class="foto-upload-box">
+          <div id="prod-foto-preview-wrap" class="foto-preview-frame">
+            <img id="prod-foto-preview" class="foto-preview-img hidden" alt="Foto do produto" />
+            <span id="prod-foto-placeholder" class="foto-placeholder">📷</span>
+          </div>
+          <div class="foto-upload-acoes">
+            <button id="btn-escolher-foto-prod" type="button" class="btn btn-secondary btn-compact btn-block">
+              📷 Tirar / Escolher Foto
+            </button>
+            <button id="btn-remover-foto-prod" type="button" class="btn-danger-ghost btn-block hidden">
+              Remover foto
+            </button>
+          </div>
+        </div>
 
         <div class="field-group">
           <label class="field-label" for="prod-nome">Nome do Produto</label>
