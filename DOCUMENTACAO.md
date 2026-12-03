@@ -21,16 +21,22 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 ## 2. Arquitetura e Uso
 
 - **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com **Perfis de Acesso** (**Produção** sem senha com 3 abas operacionais e **Patroa** protegido por PIN com todas as **5 abas**: **Produção**, **Encomendas**, **Catálogo**, **Resumo** e **Bruna**).
-- **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:8000`) em `src/app.py`, camada de persistência em `src/db.py` e módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
+- **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:${PORT:-8000}`) em `src/app.py`, camada de persistência em `src/db.py`, armazenamento de fotos em `src/storage.py` e módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
 - **Banco de Dados (Nuvem + Fallback Local):**
-  - **Firebase Cloud Firestore** (`FirestoreStore` em `src/db.py`): ativado automaticamente quando `GOOGLE_APPLICATION_CREDENTIALS` (caminho do JSON da conta de serviço) ou `FIREBASE_CREDENTIALS_JSON` (conteúdo JSON em variável de ambiente) estiver configurado.
-  - **Fallback SQLite local** (`SQLiteStore` em `dados/padaria.db`, modo WAL + backups diários rotativos em `backups/`): usado automaticamente quando não houver credenciais do Firebase configuradas.
+  - **Firebase Cloud Firestore** (`FirestoreStore` em `src/db.py`): ativado automaticamente no **Google Cloud Run** (via Application Default Credentials, sem arquivo JSON) ou localmente quando `GOOGLE_APPLICATION_CREDENTIALS` / `FIREBASE_CREDENTIALS_JSON` estiver configurado.
+  - **Fallback SQLite local** (`SQLiteStore` em `dados/padaria.db`, modo WAL + backups diários rotativos em `backups/`): usado automaticamente no computador local quando não houver credenciais do Firebase configuradas.
   - Em ambos os bancos, o catálogo inicial de **59 produtos** de `dados/catalogo_base.json` é populado automaticamente caso a coleção/tabela `produtos` esteja vazia, sempre com contagem estrita em **unidades e telas (zero uso de kg)** e armazenando apenas `foto_url` leve (sem binários pesados no banco).
+- **Armazenamento de Fotos (`src/storage.py`):**
+  - **Firebase Storage** quando `FIREBASE_STORAGE_BUCKET` está configurado (servido via proxy `/fotos-produtos/{arquivo}` com cache longo, mantendo o bucket privado);
+  - **Fallback local** em `dados/fotos_produtos/` quando rodando sem bucket na nuvem.
+- **Deploy em Nuvem (Google Cloud Run):** pronto para publicação via `Dockerfile` (Python 3.12-slim, usuário não-root, fuso `America/Sao_Paulo`, porta dinâmica `$PORT`) + `.dockerignore` + script `./deploy_cloudrun.sh` (região `southamerica-east1` — São Paulo).
 - **Segredos e Variáveis de Ambiente (`.env`, bloqueado no `.gitignore`):**
   - `GEMINI_API_KEY` — chave da API do Google Gemini (usada pela Bruna);
-  - `FIREBASE_PROJECT_ID` — ID do projeto no Firebase;
-  - `GOOGLE_APPLICATION_CREDENTIALS` — caminho local para o arquivo JSON da conta de serviço do Firebase *(ou `FIREBASE_CREDENTIALS_JSON` com o JSON em linha única para deploy em nuvem)*.
-  - Arquivos JSON de credenciais (`*firebase-adminsdk*.json`, `serviceAccount*.json`, `credenciais/`, etc.) também estão bloqueados no `.gitignore`.
+  - `FIREBASE_PROJECT_ID` — ID do projeto no Firebase / Google Cloud;
+  - `FIREBASE_STORAGE_BUCKET` — bucket do Firebase Storage para fotos dos produtos e da Bruna (ex.: `seu-projeto.firebasestorage.app`);
+  - `GOOGLE_APPLICATION_CREDENTIALS` — caminho local para o JSON da conta de serviço *(não necessário no Cloud Run, que usa ADC automático)*;
+  - `USE_FIRESTORE=true` — força o uso de Firestore via ADC no Cloud Run.
+  - Arquivos JSON de credenciais (`*firebase-adminsdk*.json`, `serviceAccount*.json`, `credenciais/`, etc.) também estão bloqueados no `.gitignore` e `.dockerignore`.
 
 ### Como Executar o Servidor Local
 ```bash
@@ -158,23 +164,27 @@ Projeto Padaria/
 ├── .agent/
 │   └── rules/
 │       └── documentacao.md          # Regra permanente obrigatória (always_on)
-├── .env                             # Chave local GEMINI_API_KEY (ignorado no Git)
+├── .dockerignore                    # Bloqueia segredos, fotos privadas, banco local e .venv na imagem Docker
+├── .env                             # Chave local GEMINI_API_KEY e config Firebase (ignorado no Git)
 ├── .env.example                     # Modelo seguro de variáveis de ambiente
 ├── .gitignore                       # Bloqueia referencias/, .env, JSONs de credenciais Firebase, padaria.db, backups/, .venv/
 ├── .venv/                           # Ambiente virtual Python (ignorado no Git)
 ├── DOCUMENTACAO.md                  # Documento vivo do projeto
+├── Dockerfile                       # Imagem leve Python 3.12-slim pronta para Google Cloud Run (TZ São Paulo)
+├── deploy_cloudrun.sh               # Script de deploy em 1 comando para o Google Cloud Run (São Paulo)
 ├── requirements.txt                 # Dependências Python (fastapi, uvicorn, python-multipart, google-genai, python-dotenv, pillow, firebase-admin)
 ├── backups/                         # Backups diários rotativos do SQLite (ignorado no Git)
 ├── dados/
 │   ├── catalogo_base.json           # Catálogo base com os 59 produtos
-│   ├── fotos_produtos/              # Fotos otimizadas dos produtos (ignorado no Git)
+│   ├── fotos_produtos/              # Fotos otimizadas dos produtos — fallback local (ignorado no Git)
 │   └── padaria.db                   # Banco SQLite local de fallback (ignorado no Git)
 ├── referencias/
 │   ├── formularios/                 # Fotos reais dos formulários (ignorado no Git)
 │   └── identidade/                  # Referências de identidade visual (ignorado no Git)
 └── src/
-    ├── app.py                       # Backend FastAPI (rotas REST, upload de fotos e arquivos estáticos)
-    ├── db.py                        # Camada de persistência dual: Firebase Cloud Firestore + fallback SQLite
+    ├── app.py                       # Backend FastAPI (rotas REST, proxy de fotos, porta dinâmica PORT)
+    ├── db.py                        # Camada de persistência dual: Firebase Cloud Firestore (ADC/JSON) + fallback SQLite
+    ├── storage.py                   # Armazenamento de fotos: Firebase Storage + fallback pasta local
     ├── ia.py                        # Integração Gemini API (chat, comandos JSON e leitura de fotos)
     └── static/
         ├── index.html               # Interface mobile-first com 5 abas e logo oficial
@@ -189,6 +199,11 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Deploy Google Cloud Run + Firebase Storage para Fotos
+- Criados `Dockerfile` (Python 3.12-slim, fuso `America/Sao_Paulo`, porta dinâmica `$PORT`, usuário não-root), `.dockerignore` e `deploy_cloudrun.sh` (deploy em `southamerica-east1` — São Paulo).
+- Adicionado suporte a **Application Default Credentials (ADC)** em `src/db.py` para autenticação automática no Firestore ao rodar no Google Cloud Run sem precisar de arquivo JSON.
+- Criado `src/storage.py` integrando fotos dos produtos e da Bruna ao **Firebase Storage** (`FIREBASE_STORAGE_BUCKET`) com entrega cacheável em `/fotos-produtos/{arquivo}` (mantendo o bucket privado) e fallback local automático em `dados/fotos_produtos/`.
 
 ### 2026-12-03 — Persistência no Firebase Cloud Firestore com Fallback Automático para SQLite
 - Adicionado `firebase-admin` em `requirements.txt` e instalado no `.venv`.

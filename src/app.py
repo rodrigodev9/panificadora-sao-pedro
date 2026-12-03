@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-import io
+import os
 import re
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-import db as modulo_db
 import ia as modulo_ia
+import storage as modulo_storage
 from db import (
     BACKUPS_DIR,
     DIAS_SEMANA_PT,
@@ -32,47 +32,8 @@ store: PadariaStoreBase = criar_store()
 
 
 # ---------------------------------------------------------------------------
-# Utilitários de Fotos e Texto
+# Utilitários de Texto e Cálculo
 # ---------------------------------------------------------------------------
-
-def _remover_arquivo_foto(foto_url: Optional[str]) -> None:
-    if not foto_url or not foto_url.startswith("/fotos-produtos/"):
-        return
-    caminho = FOTOS_DIR / Path(foto_url).name
-    try:
-        if caminho.exists() and caminho.is_file():
-            caminho.unlink()
-    except OSError:
-        pass
-
-
-def _salvar_foto_otimizada(prefixo: str, conteudo: bytes) -> str:
-    """Corrige rotação EXIF, recorta quadrado 480x480 e salva JPEG leve (apenas URL vai para o banco)."""
-    from PIL import Image, ImageOps
-
-    FOTOS_DIR.mkdir(parents=True, exist_ok=True)
-    try:
-        img = Image.open(io.BytesIO(conteudo))
-        img = ImageOps.exif_transpose(img)
-        if img.mode != "RGB":
-            fundo = Image.new("RGB", img.size, (246, 232, 213))
-            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
-                img_rgba = img.convert("RGBA")
-                fundo.paste(img_rgba, mask=img_rgba.split()[-1])
-                img = fundo
-            else:
-                img = img.convert("RGB")
-        img = ImageOps.fit(img, (480, 480), method=Image.Resampling.LANCZOS)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=400,
-            detail="Arquivo de imagem inválido. Envie JPG, PNG ou WEBP.",
-        ) from exc
-
-    stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
-    nome_arq = f"{prefixo}_{stamp}.jpg"
-    img.save(FOTOS_DIR / nome_arq, format="JPEG", quality=84, optimize=True)
-    return f"/fotos-produtos/{nome_arq}"
 
 
 def formatar_resumo_texto(data_obj: date, producao: dict) -> str:
@@ -306,7 +267,18 @@ app = FastAPI(
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 FOTOS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-app.mount("/fotos-produtos", StaticFiles(directory=FOTOS_DIR), name="fotos-produtos")
+
+
+@app.get("/fotos-produtos/{nome_arq}", include_in_schema=False)
+def servir_foto_produto(nome_arq: str):
+    conteudo = modulo_storage.ler_foto(nome_arq)
+    if conteudo is None:
+        raise HTTPException(status_code=404, detail="Foto não encontrada.")
+    return Response(
+        content=conteudo,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @app.get("/", include_in_schema=False)
@@ -325,6 +297,7 @@ def health_check():
         "status": "ok",
         "data_servidor": hoje_iso(),
         "banco": store.info_conexao(),
+        "storage": modulo_storage.info_storage(),
     }
 
 
@@ -366,7 +339,7 @@ def atualizar_produto(produto_id: str, payload: ProdutoUpdate):
 @app.delete("/api/produtos/{produto_id}")
 def excluir_produto(produto_id: str):
     nome, foto_antiga = store.excluir_produto(produto_id)
-    _remover_arquivo_foto(foto_antiga)
+    modulo_storage.remover_foto(foto_antiga)
     return {"excluido": True, "produto_id": produto_id, "nome": nome}
 
 
@@ -377,20 +350,20 @@ async def enviar_foto_produto(produto_id: str, file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="Selecione uma imagem válida.")
     if len(conteudo) > 15 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Imagem muito grande (máximo 15 MB).")
-    nova_url = _salvar_foto_otimizada(produto_id, conteudo)
+    nova_url = modulo_storage.salvar_foto(produto_id, conteudo)
     try:
         produto_atualizado, foto_antiga = store.atualizar_foto_produto(produto_id, nova_url)
     except Exception:
-        _remover_arquivo_foto(nova_url)
+        modulo_storage.remover_foto(nova_url)
         raise
-    _remover_arquivo_foto(foto_antiga)
+    modulo_storage.remover_foto(foto_antiga)
     return produto_atualizado
 
 
 @app.delete("/api/produtos/{produto_id}/foto")
 def remover_foto_produto(produto_id: str):
     produto_atualizado, foto_antiga = store.atualizar_foto_produto(produto_id, None)
-    _remover_arquivo_foto(foto_antiga)
+    modulo_storage.remover_foto(foto_antiga)
     return produto_atualizado
 
 
@@ -563,16 +536,16 @@ async def enviar_foto_perfil_ia(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="Selecione uma imagem válida.")
     if len(conteudo) > 15 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Imagem muito grande (máximo 15 MB).")
-    nova_url = _salvar_foto_otimizada("perfil-bruna", conteudo)
+    nova_url = modulo_storage.salvar_foto("perfil-bruna", conteudo)
     cfg, antiga = store.atualizar_foto_ia(nova_url)
-    _remover_arquivo_foto(antiga)
+    modulo_storage.remover_foto(antiga)
     return {**cfg, "padrao": IA_CONFIG_PADRAO}
 
 
 @app.delete("/api/ia/config/foto")
 def remover_foto_perfil_ia():
     cfg, antiga = store.atualizar_foto_ia(None)
-    _remover_arquivo_foto(antiga)
+    modulo_storage.remover_foto(antiga)
     return {**cfg, "padrao": IA_CONFIG_PADRAO}
 
 
@@ -873,4 +846,5 @@ def obter_conferencia_dia(data_str: str):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app:app", host="0.0.0.0", port=8000, app_dir=str(Path(__file__).resolve().parent))
+    porta = int(os.getenv("PORT", "8000"))
+    uvicorn.run("app:app", host="0.0.0.0", port=porta, app_dir=str(Path(__file__).resolve().parent))

@@ -2746,7 +2746,7 @@ class FirestoreStore(PadariaStoreBase):
 # ---------------------------------------------------------------------------
 
 def criar_store() -> PadariaStoreBase:
-    """Usa Cloud Firestore quando há credenciais válidas; senão faz fallback para SQLite local."""
+    """Usa Cloud Firestore (credencial local ou ADC no Cloud Run); senão faz fallback para SQLite local."""
     load_dotenv(BASE_DIR / ".env", override=False)
 
     cred_json_raw = (
@@ -2755,29 +2755,42 @@ def criar_store() -> PadariaStoreBase:
         or ""
     ).strip()
     cred_path = (os.getenv("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
-    project_id = (os.getenv("FIREBASE_PROJECT_ID") or "").strip() or None
+    project_id = (os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT") or "").strip() or None
+    storage_bucket = (os.getenv("FIREBASE_STORAGE_BUCKET") or "").strip() or None
+    no_cloud_run = bool(os.getenv("K_SERVICE"))
+    forcar_firestore = (os.getenv("USE_FIRESTORE") or "").strip().lower() in ("1", "true", "yes", "sim")
 
-    tem_credencial = bool(cred_json_raw) or (bool(cred_path) and Path(cred_path).is_file())
+    tem_credencial_explicita = bool(cred_json_raw) or (bool(cred_path) and Path(cred_path).is_file())
+    usar_adc = no_cloud_run or forcar_firestore
 
-    if tem_credencial:
+    if tem_credencial_explicita or usar_adc:
         try:
             import firebase_admin
             from firebase_admin import credentials, firestore
 
+            cred = None
             if cred_json_raw:
                 cred_info = json.loads(cred_json_raw)
                 cred = credentials.Certificate(cred_info)
                 project_id = project_id or cred_info.get("project_id")
-            else:
+            elif cred_path and Path(cred_path).is_file():
                 cred = credentials.Certificate(cred_path)
+            else:
+                # No Google Cloud Run, usa Application Default Credentials automaticamente
+                cred = credentials.ApplicationDefault()
 
             if not firebase_admin._apps:
-                opts = {"projectId": project_id} if project_id else None
-                firebase_admin.initialize_app(cred, opts)
+                opts: dict[str, Any] = {}
+                if project_id:
+                    opts["projectId"] = project_id
+                if storage_bucket:
+                    opts["storageBucket"] = storage_bucket
+                firebase_admin.initialize_app(cred, opts or None)
 
             client = firestore.client()
-            print(f"[DB] Conectado ao Firebase Cloud Firestore (projeto: {project_id or client.project}).")
-            return FirestoreStore(client, project_id=project_id)
+            proj_final = project_id or getattr(client, "project", "")
+            print(f"[DB] Conectado ao Firebase Cloud Firestore (projeto: {proj_final}).")
+            return FirestoreStore(client, project_id=proj_final)
         except Exception as exc:
             print(f"[DB] Aviso: falha ao inicializar Firebase ({exc}). Usando fallback SQLite local.")
 
