@@ -16,6 +16,7 @@
 
   // Estado Global
   const state = {
+    perfil: localStorage.getItem("padaria_perfil") === "producao" ? "producao" : "patroa",
     tab: "producao",
     resumoView: "dia", // "dia" | "estatisticas"
     encView: "agenda", // "agenda" | "empresas"
@@ -34,6 +35,18 @@
     gradeEmpresaAtual: null,
     resumo: null,
     estatisticas: null,
+    sistemaConfig: {
+      horarios_alarme: ["09:00"],
+      alarme_ativo: true,
+      alarme_som: true,
+      aviso_antecedencia_min: 30,
+      pin_padrao: true,
+    },
+    horariosEditando: ["09:00"],
+    conferenciaDados: null,
+    alarmesDisparadosHoje: new Set(),
+    alertasEntregaAvisados: new Set(),
+    sonecaAlarmeAte: null,
 
     // Filtros
     buscaCatalogo: "",
@@ -194,6 +207,282 @@
   }
 
   // -------------------------------------------------------------------------
+  // Perfis de Acesso (Produção vs Patroa) & Alarme de Conferência
+  // -------------------------------------------------------------------------
+
+  function ehPatroa() {
+    return state.perfil === "patroa";
+  }
+
+  function aplicarPerfilNaInterface() {
+    const prodMode = !ehPatroa();
+    document.body.classList.toggle("perfil-producao", prodMode);
+
+    const pill = document.getElementById("btn-perfil-atual");
+    const lbl = document.getElementById("label-perfil-atual");
+    pill.classList.toggle("perfil-patroa", !prodMode);
+    pill.classList.toggle("perfil-producao", prodMode);
+    lbl.textContent = prodMode ? "Produção" : "Patroa";
+
+    if (prodMode && (state.tab === "catalogo" || state.tab === "ia")) {
+      mudarAba("producao");
+    }
+    if (prodMode && state.tab === "resumo" && state.resumoView === "estatisticas") {
+      mudarSubtabResumo("dia");
+    }
+    if (prodMode && state.tab === "encomendas" && state.encView === "empresas") {
+      mudarSubtabEncomendas("agenda");
+    }
+  }
+
+  function definirPerfil(novoPerfil) {
+    state.perfil = novoPerfil === "producao" ? "producao" : "patroa";
+    localStorage.setItem("padaria_perfil", state.perfil);
+    aplicarPerfilNaInterface();
+    recarregarAbaAtual();
+  }
+
+  function abrirModalPerfil() {
+    const btnProd = document.getElementById("btn-escolher-perfil-producao");
+    const btnPat = document.getElementById("btn-escolher-perfil-patroa");
+    const formPin = document.getElementById("form-pin-patroa");
+    const formAlt = document.getElementById("form-alterar-pin");
+    const dicaPin = document.getElementById("dica-pin-padrao");
+
+    btnProd.classList.toggle("ativo", !ehPatroa());
+    btnPat.classList.toggle("ativo", ehPatroa());
+    formPin.classList.add("hidden");
+    formAlt.classList.toggle("hidden", !ehPatroa());
+    dicaPin.classList.toggle("hidden", !state.sistemaConfig.pin_padrao);
+    document.getElementById("input-pin-patroa").value = "";
+    document.getElementById("input-pin-atual").value = "";
+    document.getElementById("input-pin-novo").value = "";
+    abrirModal("modal-perfil");
+  }
+
+  async function carregarConfigSistema() {
+    try {
+      state.sistemaConfig = await apiFetch("/api/sistema/config");
+      atualizarBarraAlarme();
+    } catch (_) {
+      // mantém padrão local
+    }
+  }
+
+  function atualizarBarraAlarme() {
+    const lbl = document.getElementById("label-alarme-status");
+    if (!lbl) return;
+    const cfg = state.sistemaConfig;
+    if (!cfg.alarme_ativo || !cfg.horarios_alarme?.length) {
+      lbl.textContent = "Conferência • Alarme desativado";
+    } else {
+      lbl.textContent = `Conferência • ${cfg.horarios_alarme.join(", ")}`;
+    }
+  }
+
+  function tocarSomAlarme() {
+    if (!state.sistemaConfig.alarme_som) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const notas = [880, 1174.66, 880, 1174.66];
+      notas.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        const inicio = ctx.currentTime + i * 0.22;
+        gain.gain.setValueAtTime(0.001, inicio);
+        gain.gain.exponentialRampToValueAtTime(0.22, inicio + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, inicio + 0.2);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(inicio);
+        osc.stop(inicio + 0.21);
+      });
+    } catch (_) {
+      // navegador pode exigir interação prévia para áudio
+    }
+    if (navigator.vibrate) {
+      navigator.vibrate([220, 110, 220, 110, 360]);
+    }
+  }
+
+  function renderHorariosAlarmeModal() {
+    const el = document.getElementById("lista-horarios-alarme");
+    if (!state.horariosEditando.length) {
+      el.innerHTML = `<span class="stat-card-hint">Nenhum horário adicionado.</span>`;
+      return;
+    }
+    el.innerHTML = state.horariosEditando
+      .map(
+        (h) => `
+          <span class="horario-chip">
+            ${escapeHtml(h)}
+            <button type="button" data-rem-horario="${escapeHtml(h)}" aria-label="Remover ${escapeHtml(h)}">✕</button>
+          </span>
+        `
+      )
+      .join("");
+  }
+
+  async function abrirModalConfigAlarme() {
+    await carregarConfigSistema();
+    state.horariosEditando = [...(state.sistemaConfig.horarios_alarme || ["09:00"])];
+    document.getElementById("cfg-alarme-ativo").checked = Boolean(state.sistemaConfig.alarme_ativo);
+    document.getElementById("cfg-alarme-som").checked = Boolean(state.sistemaConfig.alarme_som);
+    document.getElementById("cfg-alarme-antecedencia").value = String(state.sistemaConfig.aviso_antecedencia_min || 30);
+    renderHorariosAlarmeModal();
+    abrirModal("modal-config-alarme");
+  }
+
+  async function abrirModalConferencia(motivo = "") {
+    const dataAlvo = state.dataSelecionada;
+    try {
+      state.conferenciaDados = await apiFetch(`/api/conferencia/${dataAlvo}`);
+      document.getElementById("titulo-conferencia").textContent =
+        motivo ? `Hora da Conferência (${motivo})` : "Conferência do Dia";
+      renderModalConferencia();
+      abrirModal("modal-conferencia");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function renderModalConferencia() {
+    const c = state.conferenciaDados;
+    const body = document.getElementById("conferencia-body");
+    if (!c) return;
+
+    const sub = document.getElementById("subtitulo-conferencia");
+    sub.textContent =
+      `Encomendas prontas: ${c.totais.encomendas_prontas}/${c.totais.encomendas_total} • Lista pronta: ${c.totais.producao_prontos}/${c.totais.producao_total}`;
+
+    let html = `<div class="conf-sec-title conf-urgente">1. Encomendas (por horário de retirada)</div>`;
+    if (!c.encomendas.length) {
+      html += `<div class="ordenacao-hint">Nenhuma encomenda pendente para esta data.</div>`;
+    } else {
+      html += c.encomendas
+        .map((enc) => {
+          const pronta = enc.pronta || enc.concluida;
+          const resumoItens = enc.itens.map((i) => `${i.quantidade}× ${i.nome}`).join(", ");
+          const hora = enc.horario || "Sem horário";
+          const attrs =
+            enc.tipo === "avulsa"
+              ? `data-conf-enc-avulsa="${enc.id}" data-pronta="${pronta ? "0" : "1"}"`
+              : `data-conf-enc-rec="${enc.empresa_id}" data-rec-data="${enc.data}" data-pronta="${pronta ? "0" : "1"}"`;
+          return `
+            <button type="button" class="conf-row ${pronta ? "conf-pronto" : "conf-enc-pendente"}" ${attrs}>
+              <div class="prod-info">
+                <p class="prod-nome">${escapeHtml(hora)} — ${escapeHtml(enc.nome)}</p>
+                <div class="qty-sub">${escapeHtml(resumoItens)}</div>
+              </div>
+              <span class="check-circle" aria-hidden="true">✓</span>
+            </button>
+          `;
+        })
+        .join("");
+    }
+
+    html += `<div class="conf-sec-title">2. Lista de Produção do Dia</div>`;
+    if (!c.producao.length) {
+      html += `<div class="ordenacao-hint">Nenhum produto selecionado na lista de hoje.</div>`;
+    } else {
+      html += c.producao
+        .map((it) => {
+          const pronto = Boolean(it.pronto);
+          const qtdTxt = it.total_unidades > 0 ? `${it.total_unidades} un lançadas` : "0 un lançadas";
+          return `
+            <button type="button" class="conf-row ${pronto ? "conf-pronto" : ""}" data-conf-prod="${escapeHtml(it.produto.id)}" data-pronto="${pronto ? "0" : "1"}">
+              <div class="prod-info">
+                <p class="prod-nome">${escapeHtml(it.produto.nome)}</p>
+                <div class="qty-sub">${escapeHtml(qtdTxt)}</div>
+              </div>
+              <span class="check-circle" aria-hidden="true">✓</span>
+            </button>
+          `;
+        })
+        .join("");
+    }
+
+    body.innerHTML = html;
+  }
+
+  function atualizarAlertaPreventivoEntregas() {
+    const banner = document.getElementById("banner-alerta-entrega");
+    const titulo = document.getElementById("alerta-entrega-titulo");
+    const detalhe = document.getElementById("alerta-entrega-detalhe");
+    const encs = state.encomendasDia?.encomendas || [];
+    const antMin = state.sistemaConfig.aviso_antecedencia_min || 30;
+
+    const critica = encs.find(
+      (e) =>
+        !e.concluida &&
+        !e.pronta &&
+        (e.atrasada || (e.minutos_restantes !== null && e.minutos_restantes <= antMin))
+    );
+
+    if (!critica) {
+      banner.classList.add("hidden");
+      return;
+    }
+
+    banner.classList.remove("hidden");
+    const itensTxt = critica.itens.map((i) => `${i.quantidade}× ${i.nome}`).join(", ");
+    if (critica.atrasada) {
+      titulo.textContent = `ATRASADA • ${critica.nome} (${critica.horario || formatarDataCurtaBR(critica.data)})`;
+    } else {
+      titulo.textContent = `Entrega em ${Math.max(0, critica.minutos_restantes)} min • ${critica.nome} (${critica.horario})`;
+    }
+    detalhe.textContent = itensTxt;
+
+    const chaveAviso = `${critica.chave}-${hojeLocalISO()}`;
+    if (!state.alertasEntregaAvisados.has(chaveAviso)) {
+      state.alertasEntregaAvisados.add(chaveAviso);
+      tocarSomAlarme();
+    }
+  }
+
+  function verificarAlarmeRelogio() {
+    const cfg = state.sistemaConfig;
+    if (!cfg.alarme_ativo) return;
+
+    const agora = new Date();
+    const hhmm = `${String(agora.getHours()).padStart(2, "0")}:${String(agora.getMinutes()).padStart(2, "0")}`;
+    const hoje = hojeLocalISO();
+
+    // Verifica soneca de 10 min
+    if (state.sonecaAlarmeAte && Date.now() >= state.sonecaAlarmeAte) {
+      state.sonecaAlarmeAte = null;
+      tocarSomAlarme();
+      abrirModalConferencia(`Soneca ${hhmm}`);
+      return;
+    }
+
+    if ((cfg.horarios_alarme || []).includes(hhmm)) {
+      const chave = `${hoje}-${hhmm}`;
+      if (!state.alarmesDisparadosHoje.has(chave)) {
+        state.alarmesDisparadosHoje.add(chave);
+        tocarSomAlarme();
+        abrirModalConferencia(hhmm);
+      }
+    }
+
+    // Revalida entregas de hoje periodicamente para alerta preventivo
+    if (state.dataSelecionada === hoje) {
+      apiFetch(`/api/encomendas/dia/${hoje}`)
+        .then((dados) => {
+          state.encomendasDia = dados;
+          renderBannerEncomendasDia();
+          atualizarBadgeEncomendasNav();
+          atualizarAlertaPreventivoEntregas();
+        })
+        .catch(() => {});
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Carregamento de Dados
   // -------------------------------------------------------------------------
 
@@ -214,6 +503,7 @@
     renderProducao();
     renderBannerEncomendasDia();
     atualizarBadgeEncomendasNav();
+    atualizarAlertaPreventivoEntregas();
     if (!document.getElementById("modal-seletor").classList.contains("hidden")) {
       renderSeletor();
     }
@@ -517,15 +807,15 @@
     document.getElementById("kpi-unidades").textContent = prod.totais.total_unidades;
     document.getElementById("kpi-telas").textContent = prod.totais.total_telas;
     document.getElementById("kpi-itens").textContent =
-      `${prod.totais.produtos_lancados}/${prod.totais.produtos_selecionados}`;
+      `${prod.totais.produtos_prontos ?? 0}/${prod.totais.produtos_selecionados}`;
 
     const listaEl = document.getElementById("lista-producao");
 
     if (!prod.itens.length) {
       listaEl.innerHTML = `
         <div class="empty-state">
-          <h3>Nenhum produto selecionado para este dia</h3>
-          <p>Toque em <strong>+ Produtos do Dia</strong> ou use <strong>Ler Folha</strong> para marcar os itens da produção.</p>
+          <h3>Lista do dia vazia</h3>
+          <p>Toque em <strong>+ Lista do Dia</strong> para montar os produtos de hoje e ir marcando conforme ficarem prontos.</p>
         </div>
       `;
       return;
@@ -535,6 +825,7 @@
       .map((item) => {
         const p = item.produto;
         const lancado = item.total_unidades > 0;
+        const pronto = Boolean(item.pronto);
         const tagPadrao =
           p.modo_padrao === "tela"
             ? `<span class="tag tag-tela">${
@@ -545,6 +836,8 @@
         const sub = lancado
           ? descreverTelasSoltos(item.total_telas, item.total_soltos, item.qtd_fornadas) ||
             `${item.qtd_fornadas} ${item.qtd_fornadas === 1 ? "fornada" : "fornadas"}`
+          : pronto
+          ? "Marcado como pronto"
           : "Toque para lançar";
 
         const btnMaisTela =
@@ -552,12 +845,19 @@
             ? `<button type="button" class="quick-plus-btn" data-quick-tela="${escapeHtml(p.id)}" title="Somar +1 tela (${p.unidades_por_tela} un)">+1 tela</button>`
             : "";
 
+        const btnExcluir = ehPatroa()
+          ? `<button type="button" class="quick-del-btn" data-quick-del="${escapeHtml(p.id)}" aria-label="Remover ${escapeHtml(p.nome)} do dia" title="Remover do dia">${SVG_TRASH}</button>`
+          : "";
+
         const thumbHtml = p.foto_url
           ? `<img class="prod-thumb" src="${escapeHtml(p.foto_url)}" alt="${escapeHtml(p.nome)}" loading="lazy" />`
           : "";
 
         return `
-          <div class="prod-row-wrap ${lancado ? "lancado" : ""}">
+          <div class="prod-row-wrap ${lancado ? "lancado" : ""} ${pronto ? "item-pronto" : ""}">
+            <button type="button" class="prod-check-btn" data-toggle-pronto="${escapeHtml(p.id)}" data-pronto-atual="${pronto ? "1" : "0"}" aria-label="Marcar ${escapeHtml(p.nome)} como pronto" title="Marcar pronto">
+              <span class="prod-check-circle">✓</span>
+            </button>
             <button type="button" class="prod-row-main" data-open-fornada="${escapeHtml(p.id)}">
               ${thumbHtml}
               <div class="prod-info">
@@ -565,6 +865,7 @@
                 <div class="prod-meta">
                   <span class="tag">${escapeHtml(p.categoria)}</span>
                   ${tagPadrao}
+                  ${pronto ? '<span class="tag tag-pronta-ok">Pronto</span>' : ""}
                 </div>
               </div>
               <div class="prod-total-col">
@@ -572,14 +873,24 @@
                 <div class="qty-sub">${escapeHtml(sub)}</div>
               </div>
             </button>
-            <div class="prod-row-actions">
-              ${btnMaisTela}
-              <button type="button" class="quick-del-btn" data-quick-del="${escapeHtml(p.id)}" aria-label="Remover ${escapeHtml(p.nome)} do dia" title="Remover do dia">${SVG_TRASH}</button>
-            </div>
+            ${btnMaisTela || btnExcluir ? `<div class="prod-row-actions">${btnMaisTela}${btnExcluir}</div>` : ""}
           </div>
         `;
       })
       .join("");
+  }
+
+  async function alternarProntoProdutoDia(produtoId, novoEstado) {
+    try {
+      const resp = await apiFetch(
+        `/api/producao/${state.dataSelecionada}/produtos/${encodeURIComponent(produtoId)}/pronto`,
+        { method: "PATCH", body: JSON.stringify({ pronto: novoEstado }) }
+      );
+      state.producao = resp.producao;
+      renderProducao();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   }
 
   async function somarUmaTelaRapido(produtoId) {
@@ -1352,7 +1663,11 @@
         const hora = enc.horario ? `${enc.horario} • ` : "";
         const selo = enc.concluida
           ? `<span class="tag tag-pago">Entregue</span>`
-          : `<span class="tag ${enc.prioridade === "alta" ? "tag-prio-alta" : "tag-prio-normal"}">${rotuloPrioridade(enc.prioridade)}</span>`;
+          : enc.pronta
+          ? `<span class="tag tag-pronta-ok">Pronta</span>`
+          : enc.atrasada
+          ? `<span class="tag tag-atrasada">Atrasada</span>`
+          : `<span class="tag tag-prio-normal">${escapeHtml(enc.horario || "Hoje")}</span>`;
         return `
           <div class="banner-enc-row">
             <div class="prod-info">
@@ -1390,7 +1705,7 @@
       btn.classList.toggle("active", f === state.encFiltro);
       if (f === "ativas") btn.textContent = `Ativas (${c.total_ativas})`;
       if (f === "hoje") btn.textContent = `Só Hoje (${c.pendentes_hoje})`;
-      if (f === "urgentes") btn.textContent = `Urgentes (${c.alta_prioridade + c.atrasadas})`;
+      if (f === "urgentes") btn.textContent = `Urgentes (${c.urgentes ?? c.atrasadas})`;
       if (f === "concluidas") btn.textContent = `Entregues (${c.concluidas})`;
     });
 
@@ -1398,7 +1713,7 @@
       listaEl.innerHTML = `
         <div class="empty-state">
           <h3>Nenhuma encomenda neste filtro</h3>
-          <p>Toque em <strong>+ Novo Talão</strong>, <strong>Ler Talão</strong> ou cadastre uma empresa fixa em <strong>Empresas Fixas</strong>.</p>
+          <p>${ehPatroa() ? "Toque em <strong>+ Novo Talão</strong>, <strong>Ler Talão</strong> ou cadastre uma empresa fixa." : "Nenhuma entrega pendente neste filtro."}</p>
         </div>
       `;
       return;
@@ -1408,24 +1723,32 @@
       .map((enc) => {
         const prioClass = enc.concluida
           ? "enc-concluida"
-          : enc.prioridade === "alta"
+          : enc.atrasada || enc.urgencia === "proxima"
           ? "prio-alta"
-          : enc.prioridade === "normal"
+          : enc.eh_hoje
           ? "prio-normal"
           : "";
 
-        const tagPrio = `<span class="tag ${enc.prioridade === "alta" ? "tag-prio-alta" : enc.prioridade === "normal" ? "tag-prio-normal" : ""}">${rotuloPrioridade(enc.prioridade)}</span>`;
-        const tagQuando = enc.atrasada
-          ? `<span class="tag tag-atrasada">ATRASADA ${formatarDataCurtaBR(enc.data)}</span>`
-          : enc.eh_hoje
-          ? `<span class="tag tag-tela">HOJE ${escapeHtml(enc.horario || "")}</span>`
-          : `<span class="tag">${formatarDataCurtaBR(enc.data)} ${escapeHtml(enc.horario || "")}</span>`;
-        const tagTipo = enc.tipo === "recorrente"
-          ? `<span class="tag tag-tela">Empresa Fixa</span>`
-          : "";
+        let tagUrg = `<span class="tag">${formatarDataCurtaBR(enc.data)} ${escapeHtml(enc.horario || "")}</span>`;
+        if (enc.concluida) {
+          tagUrg = `<span class="tag tag-pago">Entregue • ${formatarDataCurtaBR(enc.data)}</span>`;
+        } else if (enc.atrasada) {
+          tagUrg = `<span class="tag tag-atrasada">ATRASADA • ${formatarDataCurtaBR(enc.data)} ${escapeHtml(enc.horario || "")}</span>`;
+        } else if (enc.urgencia === "proxima") {
+          const minTxt = enc.minutos_restantes !== null ? `em ${Math.max(0, enc.minutos_restantes)} min` : "em breve";
+          tagUrg = `<span class="tag tag-prio-alta">PRÓXIMA (${minTxt}) • ${escapeHtml(enc.horario || "")}</span>`;
+        } else if (enc.eh_hoje) {
+          tagUrg = `<span class="tag tag-prio-normal">HOJE • ${escapeHtml(enc.horario || "Sem horário")}</span>`;
+        } else if (enc.urgencia === "amanha") {
+          tagUrg = `<span class="tag tag-tela">AMANHÃ • ${escapeHtml(enc.horario || "")}</span>`;
+        }
+
+        const tagPronta =
+          enc.pronta && !enc.concluida ? `<span class="tag tag-pronta-ok">✓ Pronta</span>` : "";
+        const tagTipo = enc.tipo === "recorrente" ? `<span class="tag tag-tela">Empresa Fixa</span>` : "";
 
         let tagPag = "";
-        if (enc.tipo === "avulsa") {
+        if (enc.tipo === "avulsa" && ehPatroa()) {
           const clsPag =
             enc.status_pagamento === "pago"
               ? "tag-pago"
@@ -1436,7 +1759,7 @@
           tagPag = `<span class="tag ${clsPag}">${rotuloPagamento(enc.status_pagamento)}${valTxt}</span>`;
         }
 
-        const contato = [enc.telefone, enc.endereco].filter(Boolean).join(" • ");
+        const contato = ehPatroa() ? [enc.telefone, enc.endereco].filter(Boolean).join(" • ") : "";
         const itensHtml = enc.itens
           .map((it) => `<div>• ${it.quantidade} × ${escapeHtml(it.nome)}</div>`)
           .join("");
@@ -1446,40 +1769,40 @@
 
         let acoesHtml = "";
         if (enc.tipo === "avulsa") {
+          const btnPronta = !enc.concluida
+            ? `<button type="button" class="mini-btn ${enc.pronta ? "mini-btn-success" : ""}" data-enc-toggle-pronta="${enc.id}" data-pronta="${enc.pronta ? "0" : "1"}">${enc.pronta ? "✓ Pronta" : "Marcar Pronta"}</button>`
+            : "";
           const btnEntregue = enc.concluida
             ? `<button type="button" class="mini-btn" data-enc-toggle-conc="${enc.id}" data-conc="0">↩ Reabrir</button>`
             : `<button type="button" class="mini-btn mini-btn-success" data-enc-toggle-conc="${enc.id}" data-conc="1">✓ Entregue</button>`;
           const btnPago =
-            enc.status_pagamento !== "pago"
+            ehPatroa() && enc.status_pagamento !== "pago"
               ? `<button type="button" class="mini-btn" data-enc-marcar-pago="${enc.id}">✓ Pago</button>`
               : "";
-          const btnPrio =
-            !enc.concluida && enc.prioridade !== "alta"
-              ? `<button type="button" class="mini-btn" data-enc-subir-prio="${enc.id}">↑ Alta</button>`
-              : "";
-          acoesHtml = `
-            ${btnEntregue}
-            ${btnPago}
-            ${btnPrio}
-            <button type="button" class="mini-btn" data-enc-editar="${enc.id}">Editar</button>
-            <button type="button" class="mini-btn mini-btn-danger" data-enc-excluir="${enc.id}" aria-label="Excluir encomenda">${SVG_TRASH}</button>
-          `;
+          const botoesPatroa = ehPatroa()
+            ? `<button type="button" class="mini-btn" data-enc-editar="${enc.id}">Editar</button>
+               <button type="button" class="mini-btn mini-btn-danger" data-enc-excluir="${enc.id}" aria-label="Excluir encomenda">${SVG_TRASH}</button>`
+            : "";
+          acoesHtml = `${btnPronta}${btnEntregue}${btnPago}${botoesPatroa}`;
         } else {
+          const btnPronta = !enc.concluida
+            ? `<button type="button" class="mini-btn ${enc.pronta ? "mini-btn-success" : ""}" data-rec-pronta="${enc.empresa_id}" data-rec-data="${enc.data}" data-pronta="${enc.pronta ? "0" : "1"}">${enc.pronta ? "✓ Pronta" : "Marcar Pronta"}</button>`
+            : "";
           const btnEntregue = enc.concluida
             ? `<button type="button" class="mini-btn" data-rec-conc="${enc.empresa_id}" data-rec-data="${enc.data}" data-conc="0">↩ Reabrir</button>`
             : `<button type="button" class="mini-btn mini-btn-success" data-rec-conc="${enc.empresa_id}" data-rec-data="${enc.data}" data-conc="1">✓ Entregue</button>`;
-          acoesHtml = `
-            ${btnEntregue}
-            <button type="button" class="mini-btn" data-rec-abrir-grade="${enc.empresa_id}">Abrir Grade</button>
-          `;
+          const btnGrade = ehPatroa()
+            ? `<button type="button" class="mini-btn" data-rec-abrir-grade="${enc.empresa_id}">Grade</button>`
+            : "";
+          acoesHtml = `${btnPronta}${btnEntregue}${btnGrade}`;
         }
 
         return `
           <div class="enc-card ${prioClass}">
             <div class="enc-card-top">
               <div class="enc-badges">
-                ${tagPrio}
-                ${tagQuando}
+                ${tagUrg}
+                ${tagPronta}
                 ${tagTipo}
               </div>
               ${tagPag}
@@ -2317,6 +2640,12 @@
     document.getElementById("btn-abrir-seletor").addEventListener("click", abrirSeletorDia);
 
     document.getElementById("lista-producao").addEventListener("click", (e) => {
+      const checkBtn = e.target.closest("[data-toggle-pronto]");
+      if (checkBtn) {
+        const novoEstado = checkBtn.dataset.prontoAtual !== "1";
+        alternarProntoProdutoDia(checkBtn.dataset.togglePronto, novoEstado);
+        return;
+      }
       const delBtn = e.target.closest("[data-quick-del]");
       if (delBtn) {
         removerProdutoDiretoDoDia(delBtn.dataset.quickDel);
@@ -2329,6 +2658,140 @@
       }
       const card = e.target.closest("[data-open-fornada]");
       if (card) abrirModalFornada(card.dataset.openFornada);
+    });
+
+    // Perfis de Acesso (Produção / Patroa com PIN)
+    document.getElementById("btn-perfil-atual").addEventListener("click", abrirModalPerfil);
+    document.getElementById("btn-escolher-perfil-producao").addEventListener("click", () => {
+      definirPerfil("producao");
+      fecharModal("modal-perfil");
+      showToast("Modo Produção ativado.", "success");
+    });
+    document.getElementById("btn-escolher-perfil-patroa").addEventListener("click", () => {
+      if (ehPatroa()) {
+        fecharModal("modal-perfil");
+        return;
+      }
+      document.getElementById("form-pin-patroa").classList.remove("hidden");
+      document.getElementById("input-pin-patroa").focus();
+    });
+    document.getElementById("form-pin-patroa").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pin = document.getElementById("input-pin-patroa").value.trim();
+      try {
+        await apiFetch("/api/perfil/validar-patroa", {
+          method: "POST",
+          body: JSON.stringify({ pin }),
+        });
+        definirPerfil("patroa");
+        fecharModal("modal-perfil");
+        showToast("Perfil Patroa liberado!", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+    document.getElementById("form-alterar-pin").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pin_atual = document.getElementById("input-pin-atual").value.trim();
+      const pin_novo = document.getElementById("input-pin-novo").value.trim();
+      try {
+        await apiFetch("/api/perfil/alterar-pin", {
+          method: "PUT",
+          body: JSON.stringify({ pin_atual, pin_novo }),
+        });
+        await carregarConfigSistema();
+        fecharModal("modal-perfil");
+        showToast("Novo PIN da Patroa salvo!", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    // Alarme e Conferência
+    document.getElementById("btn-abrir-conferencia").addEventListener("click", () => abrirModalConferencia(""));
+    document.getElementById("btn-alerta-marcar-pronta").addEventListener("click", () => abrirModalConferencia("Entrega Próxima"));
+    document.getElementById("btn-config-alarme").addEventListener("click", abrirModalConfigAlarme);
+    document.getElementById("btn-add-horario-alarme").addEventListener("click", () => {
+      const h = document.getElementById("input-novo-horario-alarme").value.trim();
+      if (!h) return;
+      if (!state.horariosEditando.includes(h)) {
+        state.horariosEditando.push(h);
+        state.horariosEditando.sort();
+        renderHorariosAlarmeModal();
+      }
+    });
+    document.getElementById("lista-horarios-alarme").addEventListener("click", (e) => {
+      const rem = e.target.closest("[data-rem-horario]");
+      if (!rem) return;
+      state.horariosEditando = state.horariosEditando.filter((x) => x !== rem.dataset.remHorario);
+      renderHorariosAlarmeModal();
+    });
+    document.getElementById("form-config-alarme").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        state.sistemaConfig = await apiFetch("/api/sistema/config", {
+          method: "PUT",
+          body: JSON.stringify({
+            horarios_alarme: state.horariosEditando,
+            alarme_ativo: document.getElementById("cfg-alarme-ativo").checked,
+            alarme_som: document.getElementById("cfg-alarme-som").checked,
+            aviso_antecedencia_min: parseInt(document.getElementById("cfg-alarme-antecedencia").value, 10) || 30,
+          }),
+        });
+        atualizarBarraAlarme();
+        atualizarAlertaPreventivoEntregas();
+        fecharModal("modal-config-alarme");
+        showToast("Alarme de conferência salvo!", "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+    document.getElementById("btn-testar-alarme").addEventListener("click", () => {
+      fecharModal("modal-config-alarme");
+      tocarSomAlarme();
+      abrirModalConferencia("Teste");
+    });
+    document.getElementById("btn-adiar-conferencia").addEventListener("click", () => {
+      state.sonecaAlarmeAte = Date.now() + 10 * 60 * 1000;
+      fecharModal("modal-conferencia");
+      showToast("Conferência adiada por 10 minutos.", "");
+    });
+    document.getElementById("conferencia-body").addEventListener("click", async (e) => {
+      const encAv = e.target.closest("[data-conf-enc-avulsa]");
+      if (encAv) {
+        const id = encAv.dataset.confEncAvulsa;
+        const pronta = encAv.dataset.pronta === "1";
+        await apiFetch(`/api/encomendas/avulsas/${id}/rapido`, {
+          method: "PATCH",
+          body: JSON.stringify({ pronta }),
+        });
+        state.conferenciaDados = await apiFetch(`/api/conferencia/${state.dataSelecionada}`);
+        renderModalConferencia();
+        await carregarProducao();
+        return;
+      }
+      const encRec = e.target.closest("[data-conf-enc-rec]");
+      if (encRec) {
+        const empId = encRec.dataset.confEncRec;
+        const dt = encRec.dataset.recData;
+        const pronta = encRec.dataset.pronta === "1";
+        await apiFetch(`/api/empresas/${empId}/grade/${dt}`, {
+          method: "PUT",
+          body: JSON.stringify({ pronta }),
+        });
+        state.conferenciaDados = await apiFetch(`/api/conferencia/${state.dataSelecionada}`);
+        renderModalConferencia();
+        await carregarProducao();
+        return;
+      }
+      const prodRow = e.target.closest("[data-conf-prod]");
+      if (prodRow) {
+        const pid = prodRow.dataset.confProd;
+        const pronto = prodRow.dataset.pronto === "1";
+        await alternarProntoProdutoDia(pid, pronto);
+        state.conferenciaDados = await apiFetch(`/api/conferencia/${state.dataSelecionada}`);
+        renderModalConferencia();
+      }
     });
 
     // Seletor do dia
@@ -2511,6 +2974,19 @@
     });
 
     document.getElementById("lista-encomendas").addEventListener("click", async (e) => {
+      const togglePronta = e.target.closest("[data-enc-toggle-pronta]");
+      if (togglePronta) {
+        const id = togglePronta.dataset.encTogglePronta;
+        const pronta = togglePronta.dataset.pronta === "1";
+        await apiFetch(`/api/encomendas/avulsas/${id}/rapido`, {
+          method: "PATCH",
+          body: JSON.stringify({ pronta }),
+        });
+        await Promise.all([carregarAgendaEncomendas(), carregarProducao()]);
+        showToast(pronta ? "Encomenda marcada como Pronta!" : "Marcada como pendente.", "success");
+        return;
+      }
+
       const toggleConc = e.target.closest("[data-enc-toggle-conc]");
       if (toggleConc) {
         const id = toggleConc.dataset.encToggleConc;
@@ -2536,18 +3012,6 @@
         return;
       }
 
-      const prioBtn = e.target.closest("[data-enc-subir-prio]");
-      if (prioBtn) {
-        const id = prioBtn.dataset.encSubirPrio;
-        await apiFetch(`/api/encomendas/avulsas/${id}/rapido`, {
-          method: "PATCH",
-          body: JSON.stringify({ prioridade: "alta" }),
-        });
-        await Promise.all([carregarAgendaEncomendas(), carregarProducao()]);
-        showToast("Prioridade alterada para Alta!", "success");
-        return;
-      }
-
       const editBtn = e.target.closest("[data-enc-editar]");
       if (editBtn) {
         const id = parseInt(editBtn.dataset.encEditar, 10);
@@ -2560,6 +3024,20 @@
       if (delBtn) {
         const id = delBtn.dataset.encExcluir;
         await excluirEncomendaPorId(id);
+        return;
+      }
+
+      const recPronta = e.target.closest("[data-rec-pronta]");
+      if (recPronta) {
+        const empId = recPronta.dataset.recPronta;
+        const dt = recPronta.dataset.recData;
+        const pronta = recPronta.dataset.pronta === "1";
+        await apiFetch(`/api/empresas/${empId}/grade/${dt}`, {
+          method: "PUT",
+          body: JSON.stringify({ pronta }),
+        });
+        await Promise.all([carregarAgendaEncomendas(), carregarProducao()]);
+        showToast(pronta ? "Entrega da empresa marcada como Pronta!" : "Marcada como pendente.", "success");
         return;
       }
 
@@ -2745,12 +3223,19 @@
 
   async function init() {
     registrarEventos();
+    aplicarPerfilNaInterface();
     atualizarCabecalhoData();
     try {
-      await Promise.all([carregarCatalogo(), carregarProducao(), carregarConfigIA()]);
+      await Promise.all([
+        carregarConfigSistema(),
+        carregarCatalogo(),
+        carregarProducao(),
+        carregarConfigIA(),
+      ]);
     } catch (err) {
       showToast(err.message || "Falha ao carregar dados iniciais.", "error");
     }
+    setInterval(verificarAlarmeRelogio, 15000);
   }
 
   document.addEventListener("DOMContentLoaded", init);

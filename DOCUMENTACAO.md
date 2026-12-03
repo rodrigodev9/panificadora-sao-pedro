@@ -20,7 +20,7 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 
 ## 2. Arquitetura e Uso
 
-- **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com barra inferior fixa de **5 abas** (**Produção**, **Encomendas**, **Catálogo**, **Resumo** e **Bruna**).
+- **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com **Perfis de Acesso** (**Produção** sem senha com 3 abas operacionais e **Patroa** protegido por PIN com todas as **5 abas**: **Produção**, **Encomendas**, **Catálogo**, **Resumo** e **Bruna**).
 - **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:8000`) em `src/app.py` + módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
 - **Banco de Dados:** **SQLite local** em `dados/padaria.db` (modo WAL, chaves estrangeiras ativas), inicializado automaticamente com os **59 produtos** de `dados/catalogo_base.json`.
 - **Backups Rotativos:** Cópias diárias automáticas e seguras (via API `sqlite3.Connection.backup`) em `backups/padaria_AAAA-MM-DD.db`, com retenção rotativa dos últimos **30 dias**.
@@ -47,13 +47,14 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
   - Botão **`🗑`** direto em cada card do dia (remove em 1 toque com toast **`Desfazer`** instantâneo);
   - Opções de editar/excluir fornada individual, **Zerar hoje** e **Remover da lista de hoje** dentro do modal;
   - Exclusão de produto disponível também no modal do **Catálogo**.
-- **Soma automática de fornadas:** novas fornadas lançadas no mesmo dia somam automaticamente ao total já registrado do item.
+- **Lista de Conferência e Alarme:** cada item da lista do dia tem checkbox de 1 toque para marcar **Pronto** (`producao_diaria.pronto`). O sistema possui **Alarme de Conferência** configurável (padrão `09:00`, suportando múltiplos horários e som via Web Audio API) que abre o checklist unificado (**Encomendas por horário** no topo + **Lista de Produção do Dia**) com opção **Adiar 10 min**, além de alerta preventivo antes da retirada das encomendas.
+- **Perfis de Acesso (`Produção` vs. `Patroa`):** troca rápida no cabeçalho — **Produção** (bancada, sem senha: lista do dia, lançar fornadas, conferência do alarme, ver encomendas por horário e marcar *Pronta / Entregue*, e resumo do dia) e **Patroa** (exclusivo protegido por PIN editável, padrão inicial `1234`: acesso total incluindo Catálogo, Fotos, valores financeiros, Estatísticas/Mapa de Calor, Bruna/IA e configurações).
 - **Fotos dos produtos:** cada produto do catálogo pode receber uma foto (tirada na hora pela câmera ou da galeria), otimizada automaticamente para `480×480` JPEG em `dados/fotos_produtos/` e exibida nos cards da **Produção**, **+ Produtos do Dia**, **Catálogo**, **Modal de Fornada** e **Resumo**.
 
-### Módulo 2 — Encomendas (Cruzando Avulsas + Empresas por Ordem de Importância) *(Implementado na aba Encomendas)*
-- **Agenda em Ordem de Importância (`Por Importância`):** ordenação automática combinando **pendentes primeiro > atrasadas > hoje > prioridade (`Alta`, `Normal`, `Baixa`) > data > horário mais cedo**, com filtros rápidos (*Ativas*, *Só Hoje*, *Urgentes*, *Entregues*), badge de pendentes na barra inferior e ações de 1 toque (**✓ Entregue**, **💰 Pago**, **🔴 Alta**, **Editar** e **🗑**).
-- **Talão Avulso (`+ Novo Talão` ou `📷 Talão`):** cadastro manual ou por leitura de foto via Bruna (Gemini) com `Nome`, `Endereço`, `Telefone`, `Data`, `Horário`, `Prioridade`, múltiplos `Produtos / Quantidades`, `Valor total`, `Valor de entrada`, `Status de pagamento` (`Pago`, `Entrada paga` ou `Pagar na retirada`) e `Observações`.
-- **Cronograma Recorrente de Empresa (`Empresas Fixas` — modelo Tindolelé):** cadastro único do cliente fixo com produto padrão, horário padrão e prioridade + grade mensal dos dias (`1..31`) aceitando quantidade inteira ou **`NÃO`** (via toque direto ou **`📷 Ler Foto do Bilhete Mensal`**).
+### Módulo 2 — Encomendas (Prioridade Automática por Data e Horário + Empresas Fixas) *(Implementado na aba Encomendas)*
+- **Agenda por Data e Horário (`Por Data e Horário`):** prioridade calculada **automaticamente pela data e pelo horário que o cliente combinou pegar** — **atrasadas primeiro**, seguidas de **hoje (horário mais cedo primeiro)**, **amanhã** e **próximos dias**, garantindo que nenhum cliente fique na mão. Suporta dois marcos de 1 toque: **`Pronta`** (produzida e separada na conferência) e **`Entregue`**, além de alerta preventivo no topo do app quando uma entrega está chegando no horário.
+- **Talão Avulso (`+ Novo Talão` ou `Ler Talão`):** cadastro manual ou por leitura de foto via Bruna (Gemini) com `Nome`, `Endereço`, `Telefone`, `Data de Retirada`, `Horário de Retirada`, múltiplos `Produtos / Quantidades`, `Valor total`, `Valor de entrada`, `Status de pagamento` (`Pago`, `Entrada paga` ou `Pagar na retirada`) e `Observações`.
+- **Cronograma Recorrente de Empresa (`Empresas Fixas` — modelo Tindolelé):** cadastro único do cliente fixo com produto padrão e horário padrão + grade mensal dos dias (`1..31`) aceitando quantidade inteira ou **`NÃO`** (via toque direto ou **`Ler Foto do Bilhete Mensal`**).
 - **Visão unificada do dia:** banner automático **"Encomendas do Dia"** no topo da aba **Produção**, cruzando talões avulsos e cotas diárias das empresas recorrentes na data selecionada.
 
 ### Módulo 3 — Estatísticas e Raio-X de Saída *(Implementado na aba Resumo)*
@@ -78,12 +79,13 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 
 ### Tabelas SQLite (`dados/padaria.db`)
 - **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `foto_url` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
-- **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`**.
+- **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `pronto`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`**.
 - **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico sincronizado com `producao_diaria`.
 - **`config_ia`**: `id` (PK fixo `1`), `nome`, `papel`, `personalidade`, `foto_url` (nullable), `atualizado_em` — armazena a foto de perfil, identidade e texto de personalização da IA (**Bruna**, dona da Panificadora São Pedro).
-- **`encomendas_avulsas`**: `id` (PK), `nome`, `endereco`, `telefone`, `data`, `horario`, `itens_json`, `valor_total`, `valor_entrada`, `status_pagamento`, `prioridade`, `observacoes`, `concluida`, `criado_em`, `atualizado_em`.
+- **`encomendas_avulsas`**: `id` (PK), `nome`, `endereco`, `telefone`, `data`, `horario`, `itens_json`, `valor_total`, `valor_entrada`, `status_pagamento`, `prioridade`, `observacoes`, `pronta`, `concluida`, `criado_em`, `atualizado_em`.
 - **`empresas_recorrentes`**: `id` (PK), `nome`, `produto_id` (FK), `produto_nome`, `horario_padrao`, `prioridade`, `observacoes`, `ativo`, `criado_em`, `atualizado_em`.
-- **`cronogramas_diarios`**: `id` (PK), `empresa_id` (FK), `data`, `quantidade`, `sem_entrega` (`1` = `"NÃO"`), `concluida`, `updated_at` — índice único `(empresa_id, data)`.
+- **`cronogramas_diarios`**: `id` (PK), `empresa_id` (FK), `data`, `quantidade`, `sem_entrega` (`1` = `"NÃO"`), `pronta`, `concluida`, `updated_at` — índice único `(empresa_id, data)`.
+- **`config_sistema`**: `id` (PK fixo `1`), `pin_patroa`, `horarios_alarme_json`, `alarme_ativo`, `alarme_som`, `aviso_antecedencia_min`, `atualizado_em`.
 
 ### Endpoints REST (`src/app.py`)
 - `GET /` | `GET /manifest.json` | `GET /api/health`
@@ -94,7 +96,12 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
   - `DELETE /api/producao/{data}/produtos/{produto_id}` (remoção direta com `undo_id`)
   - `POST /api/producao/{data}/fornadas` | `PUT /api/fornadas/{fornada_id}` | `DELETE /api/fornadas/{fornada_id}`
   - `DELETE /api/producao/{data}/produtos/{produto_id}/fornadas` (zerar item)
+  - `PATCH /api/producao/{data}/produtos/{produto_id}/pronto` (marcar/desmarcar pronto na lista)
   - `POST /api/undo/{undo_id}` (desfazer universal em 1 toque)
+- **Perfis, Alarme e Conferência:**
+  - `GET /api/sistema/config` | `PUT /api/sistema/config`
+  - `POST /api/perfil/validar-patroa` | `PUT /api/perfil/alterar-pin`
+  - `GET /api/conferencia/{data}` (checklist unificado de encomendas + lista do dia)
 - **Resumo, Estatísticas e Backups:**
   - `GET /api/resumo/{data}`
   - `GET /api/estatisticas?mes=AAAA-MM&data_ref=AAAA-MM-DD`
@@ -172,6 +179,11 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Perfis de Acesso (Produção / Patroa), Lista com Alarme de Conferência e Entregas por Horário
+- Adicionados **Perfis de Acesso** com troca rápida no cabeçalho: **Produção** (bancada, 3 abas operacionais, sem valores financeiros ou exclusões) e **Patroa** (exclusivo protegido por PIN editável em `config_sistema`, padrão inicial `1234`, acesso completo).
+- Transformada a aba **Produção** em **Lista de Conferência do Dia** com checkbox de 1 toque (`producao_diaria.pronto`) e barra de **Alarme de Conferência** configurável (horários múltiplos, padrão `09:00`, som via Web Audio API, soneca de 10 min e modal unificado priorizando Encomendas no topo).
+- Atualizada a prioridade das **Encomendas** para ser definida **automaticamente pela Data e Horário de retirada** (atrasadas primeiro, depois cronologicamente), adicionando status **Pronta** vs **Entregue** (`pronta` em `encomendas_avulsas` e `cronogramas_diarios`) e banner de alerta preventivo antes do horário do cliente.
 
 ### 2026-12-03 — Logo Oficial Panificadora São Pedro + Polimento Visual com Ícones SVG
 - Aplicada a logo oficial (`Logo.png`, arquivada também em `referencias/identidade/Logo.png`):

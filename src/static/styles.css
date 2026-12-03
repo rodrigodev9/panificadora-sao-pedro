@@ -2278,3 +2278,307 @@ textarea {
 .foto-preview-round {
   border-radius: 50%;
 }
+
+/* Perfis de Acesso (Produção vs Patroa) */
+.header-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.perfil-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.perfil-pill.perfil-patroa {
+  background: var(--success);
+  color: #FFFDF9;
+}
+
+.perfil-pill.perfil-producao {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+body.perfil-producao .only-patroa {
+  display: none !important;
+}
+
+body.perfil-producao .bottom-nav {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.perfil-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.perfil-option-card {
+  width: 100%;
+  text-align: left;
+  background: var(--surface);
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.perfil-option-card strong {
+  font-size: 1rem;
+  color: var(--ink);
+}
+
+.perfil-option-card span {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.perfil-option-card.ativo {
+  border-color: var(--success);
+  box-shadow: inset 5px 0 0 var(--success);
+  background: var(--surface-light);
+}
+
+/* Lista de Produção (Checkbox Pronto + Barra de Alarme) */
+.prod-check-btn {
+  width: 46px;
+  border: none;
+  border-right: 1.5px solid var(--border);
+  background: var(--surface-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.prod-check-circle {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  background: var(--bg);
+  color: transparent;
+  font-weight: 900;
+  font-size: 0.9rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.prod-row-wrap.item-pronto {
+  opacity: 0.78;
+  border-color: var(--success);
+  box-shadow: inset 5px 0 0 var(--success), var(--shadow-sm);
+}
+
+.prod-row-wrap.item-pronto .prod-check-circle {
+  background: var(--success);
+  border-color: var(--ink);
+  color: #FFFDF9;
+}
+
+.prod-row-wrap.item-pronto .prod-nome {
+  text-decoration: line-through;
+  color: var(--ink-muted);
+}
+
+.alarme-bar {
+  display: flex;
+  align-items: stretch;
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.alarme-bar-main {
+  flex: 1;
+  background: transparent;
+  border: none;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.alarme-bar-title {
+  display: block;
+  font-size: 0.92rem;
+  font-weight: 900;
+  color: var(--ink);
+}
+
+.alarme-bar-sub {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.alarme-config-btn {
+  width: 48px;
+  border: none;
+  border-left: 1.5px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.alarme-config-btn:active {
+  background: var(--primary);
+  color: #FFFDF9;
+}
+
+/* Alerta Preventivo de Entrega Próxima / Atrasada */
+.alerta-entrega-banner {
+  background: var(--danger);
+  color: #FFFDF9;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.alerta-entrega-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.alerta-entrega-info strong {
+  display: block;
+  font-size: 0.92rem;
+}
+
+.alerta-entrega-info p {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  opacity: 0.95;
+}
+
+.ordenacao-hint {
+  background: var(--surface-light);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.horarios-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.horario-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-weight: 900;
+  font-size: 0.92rem;
+}
+
+.horario-chip button {
+  background: none;
+  border: none;
+  color: var(--danger);
+  font-weight: 900;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+/* Modal Conferência */
+.conferencia-header {
+  background: var(--primary);
+  color: #FFFDF9;
+}
+
+.conferencia-header .modal-title,
+.conferencia-header .modal-subtitle {
+  color: #FFFDF9;
+}
+
+.conf-sec-title {
+  margin: 6px 0 2px;
+  font-size: 0.84rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.conf-sec-title.conf-urgente {
+  color: var(--danger);
+}
+
+.conf-row {
+  width: 100%;
+  min-height: 60px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-strong);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.conf-row.conf-enc-pendente {
+  border-color: var(--danger);
+  box-shadow: inset 5px 0 0 var(--danger);
+}
+
+.conf-row.conf-pronto {
+  background: var(--surface-light);
+  border-color: var(--success);
+  box-shadow: inset 5px 0 0 var(--success);
+  opacity: 0.82;
+}
+
+.conf-row.conf-pronto .check-circle {
+  background: var(--success);
+  border-color: var(--ink);
+  color: #FFFDF9;
+}
+
+.tag-pronta-ok {
+  background: var(--success-soft);
+  color: var(--success);
+  border-color: var(--success);
+}

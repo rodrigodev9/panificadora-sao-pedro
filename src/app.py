@@ -65,6 +65,15 @@ IA_CONFIG_PADRAO = {
     ),
 }
 
+# Configuração padrão do sistema (PIN da Patroa e Alarme de Conferência)
+SISTEMA_CONFIG_PADRAO = {
+    "pin_patroa": "1234",
+    "horarios_alarme": ["09:00"],
+    "alarme_ativo": True,
+    "alarme_som": True,
+    "aviso_antecedencia_min": 30,
+}
+
 # Pilha em memória para desfazer ações rápidas (exclusões e comandos de IA)
 UNDO_STORE: dict[str, dict[str, Any]] = {}
 MAX_UNDO_ITENS = 60
@@ -181,6 +190,7 @@ def inicializar_banco() -> None:
                 un_por_tela INTEGER CHECK (un_por_tela IS NULL OR un_por_tela > 0),
                 qtd_soltos INTEGER NOT NULL DEFAULT 0 CHECK (qtd_soltos >= 0),
                 total_unidades INTEGER NOT NULL DEFAULT 0 CHECK (total_unidades >= 0),
+                pronto INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE CASCADE
             );
@@ -263,6 +273,16 @@ def inicializar_banco() -> None:
             CREATE INDEX IF NOT EXISTS idx_cronogramas_data
                 ON cronogramas_diarios(data);
 
+            CREATE TABLE IF NOT EXISTS config_sistema (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                pin_patroa TEXT NOT NULL DEFAULT '1234',
+                horarios_alarme_json TEXT NOT NULL DEFAULT '["09:00"]',
+                alarme_ativo INTEGER NOT NULL DEFAULT 1,
+                alarme_som INTEGER NOT NULL DEFAULT 1,
+                aviso_antecedencia_min INTEGER NOT NULL DEFAULT 30,
+                atualizado_em TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_producao_diaria_data
                 ON producao_diaria(data);
 
@@ -283,6 +303,40 @@ def inicializar_banco() -> None:
         }
         if "foto_url" not in colunas_ia:
             conn.execute("ALTER TABLE config_ia ADD COLUMN foto_url TEXT")
+
+        colunas_pd = {
+            r[1] for r in conn.execute("PRAGMA table_info(producao_diaria)").fetchall()
+        }
+        if "pronto" not in colunas_pd:
+            conn.execute("ALTER TABLE producao_diaria ADD COLUMN pronto INTEGER NOT NULL DEFAULT 0")
+
+        colunas_av = {
+            r[1] for r in conn.execute("PRAGMA table_info(encomendas_avulsas)").fetchall()
+        }
+        if "pronta" not in colunas_av:
+            conn.execute("ALTER TABLE encomendas_avulsas ADD COLUMN pronta INTEGER NOT NULL DEFAULT 0")
+
+        colunas_cr = {
+            r[1] for r in conn.execute("PRAGMA table_info(cronogramas_diarios)").fetchall()
+        }
+        if "pronta" not in colunas_cr:
+            conn.execute("ALTER TABLE cronogramas_diarios ADD COLUMN pronta INTEGER NOT NULL DEFAULT 0")
+
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO config_sistema
+                (id, pin_patroa, horarios_alarme_json, alarme_ativo, alarme_som, aviso_antecedencia_min, atualizado_em)
+            VALUES (1, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                SISTEMA_CONFIG_PADRAO["pin_patroa"],
+                json.dumps(SISTEMA_CONFIG_PADRAO["horarios_alarme"]),
+                1,
+                1,
+                SISTEMA_CONFIG_PADRAO["aviso_antecedencia_min"],
+                agora_iso(),
+            ),
+        )
 
         conn.execute(
             """
@@ -596,9 +650,30 @@ class EncomendaAvulsaPayload(BaseModel):
 
 
 class EncomendaRapidaPatch(BaseModel):
+    pronta: Optional[bool] = None
     concluida: Optional[bool] = None
     status_pagamento: Optional[Literal["pago", "entrada_paga", "pagar_na_retirada"]] = None
     prioridade: Optional[Literal["alta", "normal", "baixa"]] = None
+
+
+class ProducaoProntoPatch(BaseModel):
+    pronto: bool
+
+
+class SistemaConfigUpdate(BaseModel):
+    horarios_alarme: list[str] = Field(default_factory=lambda: ["09:00"])
+    alarme_ativo: bool = True
+    alarme_som: bool = True
+    aviso_antecedencia_min: int = Field(default=30, ge=5, le=240)
+
+
+class ValidarPinRequest(BaseModel):
+    pin: str = Field(..., min_length=4, max_length=8)
+
+
+class AlterarPinRequest(BaseModel):
+    pin_atual: str = Field(..., min_length=4, max_length=8)
+    pin_novo: str = Field(..., min_length=4, max_length=8)
 
 
 class EmpresaRecorrentePayload(BaseModel):
@@ -615,6 +690,7 @@ class CronogramaDiaPayload(BaseModel):
     quantidade: Optional[int] = Field(default=None, ge=1, le=100000)
     sem_entrega: bool = False
     limpar: bool = False
+    pronta: Optional[bool] = None
     concluida: Optional[bool] = None
 
 
@@ -679,12 +755,13 @@ def carregar_producao_dia(conn: sqlite3.Connection, data_str: str) -> dict:
             pd.un_por_tela,
             pd.qtd_soltos,
             pd.total_unidades,
+            pd.pronto,
             pd.updated_at,
             p.*
         FROM producao_diaria pd
         JOIN produtos p ON p.id = pd.produto_id
         WHERE pd.data = ?
-        ORDER BY p.ordem ASC, p.nome ASC
+        ORDER BY pd.pronto ASC, p.ordem ASC, p.nome ASC
         """,
         (data_str,),
     ).fetchall()
@@ -710,15 +787,19 @@ def carregar_producao_dia(conn: sqlite3.Connection, data_str: str) -> dict:
     total_soltos_dia = 0
     total_fornadas_dia = 0
     produtos_lancados = 0
+    produtos_prontos = 0
 
     for row in registros_dia:
         fornadas_item = fornadas_por_produto.get(row["id"], [])
         soma_unidades = row["total_unidades"]
         soma_telas = row["qtd_telas"]
         soma_soltos = row["qtd_soltos"]
+        eh_pronto = bool(row["pronto"]) if "pronto" in row.keys() else False
 
         if soma_unidades > 0:
             produtos_lancados += 1
+        if eh_pronto:
+            produtos_prontos += 1
 
         total_unidades_dia += soma_unidades
         total_telas_dia += soma_telas
@@ -733,6 +814,7 @@ def carregar_producao_dia(conn: sqlite3.Connection, data_str: str) -> dict:
                 "total_telas": soma_telas,
                 "un_por_tela": row["un_por_tela"],
                 "total_soltos": soma_soltos,
+                "pronto": eh_pronto,
                 "qtd_fornadas": len(fornadas_item),
                 "updated_at": row["updated_at"],
                 "fornadas": fornadas_item,
@@ -744,6 +826,7 @@ def carregar_producao_dia(conn: sqlite3.Connection, data_str: str) -> dict:
         "totais": {
             "produtos_selecionados": len(itens),
             "produtos_lancados": produtos_lancados,
+            "produtos_prontos": produtos_prontos,
             "total_unidades": total_unidades_dia,
             "total_telas": total_telas_dia,
             "total_soltos": total_soltos_dia,
@@ -1578,6 +1661,32 @@ def zerar_fornadas_produto(data_str: str, produto_id: str):
     return {"zerado": True, "undo_id": undo_id, "producao": producao_atualizada}
 
 
+@app.patch("/api/producao/{data_str}/produtos/{produto_id}/pronto")
+def alternar_pronto_produto(data_str: str, produto_id: str, payload: ProducaoProntoPatch):
+    """Marca ou desmarca um produto da lista do dia como Pronto (conferência)."""
+    validar_data_iso(data_str)
+    conn = obter_conexao()
+    try:
+        conn.execute(
+            """
+            INSERT INTO producao_diaria
+                (data, produto_id, qtd_telas, un_por_tela, qtd_soltos, total_unidades, pronto, updated_at)
+            VALUES (?, ?, 0, NULL, 0, 0, ?, ?)
+            ON CONFLICT(data, produto_id) DO UPDATE SET
+                pronto = excluded.pronto,
+                updated_at = excluded.updated_at
+            """,
+            (data_str, produto_id, 1 if payload.pronto else 0, agora_iso()),
+        )
+        conn.commit()
+        producao_atualizada = carregar_producao_dia(conn, data_str)
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {"pronto": payload.pronto, "producao": producao_atualizada}
+
+
 @app.post("/api/undo/{undo_id}")
 def desfazer_acao(undo_id: str):
     registro = UNDO_STORE.pop(undo_id, None)
@@ -2058,6 +2167,46 @@ def _normalizar_horario_ordem(horario: str) -> str:
     return f"{hh:02d}:{mm:02d}"
 
 
+def _classificar_urgencia_entrega(
+    data_item: str,
+    horario_item: str,
+    concluida: bool,
+    pronta: bool,
+    data_ref: str,
+) -> tuple[str, bool, Optional[int]]:
+    """Calcula urgência automática exclusivamente pela Data + Horário combinado com o cliente."""
+    hoje_real = hoje_iso()
+    agora_dt = datetime.now()
+    hora_norm = _normalizar_horario_ordem(horario_item)
+
+    if concluida:
+        return "entregue", False, None
+
+    if data_item < data_ref:
+        return "atrasada", True, -9999
+
+    amanha_iso = (date.fromisoformat(data_ref) + timedelta(days=1)).isoformat()
+    if data_item == data_ref:
+        minutos_restantes = None
+        if data_item == hoje_real and hora_norm < "90:00":
+            try:
+                hh, mm = map(int, hora_norm.split(":"))
+                alvo_dt = agora_dt.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                minutos_restantes = int((alvo_dt - agora_dt).total_seconds() // 60)
+                if minutos_restantes < 0 and not pronta:
+                    return "atrasada", True, minutos_restantes
+                if minutos_restantes <= 120:
+                    return "proxima", False, minutos_restantes
+            except ValueError:
+                pass
+        return "hoje", False, minutos_restantes
+
+    if data_item == amanha_iso:
+        return "amanha", False, None
+
+    return "futura", False, None
+
+
 def _serializar_avulsa(row: sqlite3.Row, data_ref: str) -> dict[str, Any]:
     try:
         itens = json.loads(row["itens_json"] or "[]")
@@ -2065,7 +2214,12 @@ def _serializar_avulsa(row: sqlite3.Row, data_ref: str) -> dict[str, Any]:
         itens = []
 
     concluida = bool(row["concluida"])
-    atrasada = (not concluida) and (row["data"] < data_ref)
+    pronta = bool(row["pronta"]) if "pronta" in row.keys() else False
+    if concluida:
+        pronta = True
+    urgencia, atrasada, minutos_restantes = _classificar_urgencia_entrega(
+        row["data"], row["horario"], concluida, pronta, data_ref
+    )
     eh_hoje = row["data"] == data_ref
 
     return {
@@ -2083,7 +2237,10 @@ def _serializar_avulsa(row: sqlite3.Row, data_ref: str) -> dict[str, Any]:
         "valor_entrada": float(row["valor_entrada"] or 0),
         "status_pagamento": row["status_pagamento"],
         "prioridade": row["prioridade"],
+        "urgencia": urgencia,
+        "minutos_restantes": minutos_restantes,
         "observacoes": row["observacoes"],
+        "pronta": pronta,
         "concluida": concluida,
         "atrasada": atrasada,
         "eh_hoje": eh_hoje,
@@ -2105,17 +2262,12 @@ def _serializar_empresa(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def _chave_ordem_importancia(item: dict[str, Any], data_ref: str) -> tuple:
-    """Ordena por importância real no turno: pendentes > atrasadas/hoje > prioridade > data > horário."""
+    """Prioridade automática estritamente por entrega pendente > atrasada > Data > Horário de retirada."""
     concluida_peso = 1 if item["concluida"] else 0
-    if item["data"] < data_ref:
-        urgencia_data = 0  # Atrasada
-    elif item["data"] == data_ref:
-        urgencia_data = 1  # Hoje
-    else:
-        urgencia_data = 2  # Próximos dias
-    prio_peso = PRIORIDADE_PESO.get(item["prioridade"], 1)
+    atrasada_peso = 0 if item.get("atrasada") else 1
     hora_norm = _normalizar_horario_ordem(item.get("horario", ""))
-    return (concluida_peso, urgencia_data, prio_peso, item["data"], hora_norm, item["nome"].lower())
+    pronta_peso = 1 if item.get("pronta") else 0
+    return (concluida_peso, atrasada_peso, item["data"], hora_norm, pronta_peso, item["nome"].lower())
 
 
 def _carregar_encomendas_unificadas(
@@ -2163,6 +2315,12 @@ def _carregar_encomendas_unificadas(
 
     for r in cron_rows:
         concluida = bool(r["concluida"])
+        pronta = bool(r["pronta"]) if "pronta" in r.keys() else False
+        if concluida:
+            pronta = True
+        urgencia, atrasada, minutos_restantes = _classificar_urgencia_entrega(
+            r["data"], r["horario_padrao"], concluida, pronta, data_ref
+        )
         unificadas.append(
             {
                 "tipo": "recorrente",
@@ -2186,9 +2344,12 @@ def _carregar_encomendas_unificadas(
                 "valor_entrada": 0.0,
                 "status_pagamento": "pago",
                 "prioridade": r["prioridade"],
+                "urgencia": urgencia,
+                "minutos_restantes": minutos_restantes,
                 "observacoes": r["observacoes"],
+                "pronta": pronta,
                 "concluida": concluida,
-                "atrasada": (not concluida) and (r["data"] < data_ref),
+                "atrasada": atrasada,
                 "eh_hoje": r["data"] == data_ref,
                 "atualizado_em": r["updated_at"],
             }
@@ -2214,13 +2375,13 @@ def listar_agenda_encomendas(
 
     ativas = [i for i in todas if not i["concluida"]]
     pendentes_hoje = [i for i in ativas if i["data"] == ref]
-    atrasadas = [i for i in ativas if i["data"] < ref]
-    alta_prio = [i for i in ativas if i["prioridade"] == "alta"]
+    atrasadas = [i for i in ativas if i["atrasada"]]
+    urgentes = [i for i in ativas if i["urgencia"] in ("atrasada", "proxima", "hoje")]
 
     if filtro == "hoje":
         filtradas = [i for i in todas if i["data"] == ref]
     elif filtro == "urgentes":
-        filtradas = [i for i in ativas if i["prioridade"] == "alta" or i["atrasada"] or i["eh_hoje"]]
+        filtradas = urgentes
     elif filtro == "concluidas":
         filtradas = [i for i in todas if i["concluida"]]
         filtradas.sort(key=lambda x: (x["data"], x["horario"]), reverse=True)
@@ -2234,7 +2395,7 @@ def listar_agenda_encomendas(
             "total_ativas": len(ativas),
             "pendentes_hoje": len(pendentes_hoje),
             "atrasadas": len(atrasadas),
-            "alta_prioridade": len(alta_prio),
+            "urgentes": len(urgentes),
             "concluidas": len(todas) - len(ativas),
         },
         "encomendas": filtradas,
@@ -2371,16 +2532,23 @@ def atualizar_encomenda_avulsa_rapido(encomenda_id: int, payload: EncomendaRapid
             raise HTTPException(status_code=404, detail="Encomenda não encontrada.")
 
         concluida = (1 if payload.concluida else 0) if payload.concluida is not None else atual["concluida"]
+        pronta_atual = atual["pronta"] if "pronta" in atual.keys() else 0
+        if payload.pronta is not None:
+            pronta = 1 if payload.pronta else 0
+        elif payload.concluida is True:
+            pronta = 1
+        else:
+            pronta = pronta_atual
         status_pag = payload.status_pagamento or atual["status_pagamento"]
         prioridade = payload.prioridade or atual["prioridade"]
 
         conn.execute(
             """
             UPDATE encomendas_avulsas
-            SET concluida = ?, status_pagamento = ?, prioridade = ?, atualizado_em = ?
+            SET pronta = ?, concluida = ?, status_pagamento = ?, prioridade = ?, atualizado_em = ?
             WHERE id = ?
             """,
-            (concluida, status_pag, prioridade, agora_iso(), encomenda_id),
+            (pronta, concluida, status_pag, prioridade, agora_iso(), encomenda_id),
         )
         conn.commit()
         row = conn.execute(
@@ -2596,10 +2764,12 @@ def salvar_dia_grade_empresa(empresa_id: int, data_str: str, payload: Cronograma
                 (empresa_id, data_str),
             ).fetchone()
 
-            if payload.concluida is not None and payload.quantidade is None and not payload.sem_entrega and atual:
+            if (payload.concluida is not None or payload.pronta is not None) and payload.quantidade is None and not payload.sem_entrega and atual:
                 qtd = atual["quantidade"]
                 sem_ent = atual["sem_entrega"]
-                conc = 1 if payload.concluida else 0
+                conc = (1 if payload.concluida else 0) if payload.concluida is not None else atual["concluida"]
+                pronta_atual = atual["pronta"] if "pronta" in atual.keys() else 0
+                pronta_val = (1 if payload.pronta else 0) if payload.pronta is not None else (1 if conc else pronta_atual)
             else:
                 sem_ent = 1 if payload.sem_entrega else 0
                 qtd = None if sem_ent else payload.quantidade
@@ -2613,18 +2783,25 @@ def salvar_dia_grade_empresa(empresa_id: int, data_str: str, payload: Cronograma
                     if payload.concluida is not None
                     else (atual["concluida"] if atual else 0)
                 )
+                pronta_atual = atual["pronta"] if (atual and "pronta" in atual.keys()) else 0
+                pronta_val = (
+                    (1 if payload.pronta else 0)
+                    if payload.pronta is not None
+                    else (1 if conc else pronta_atual)
+                )
 
             conn.execute(
                 """
-                INSERT INTO cronogramas_diarios (empresa_id, data, quantidade, sem_entrega, concluida, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO cronogramas_diarios (empresa_id, data, quantidade, sem_entrega, pronta, concluida, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(empresa_id, data) DO UPDATE SET
                     quantidade = excluded.quantidade,
                     sem_entrega = excluded.sem_entrega,
+                    pronta = excluded.pronta,
                     concluida = excluded.concluida,
                     updated_at = excluded.updated_at
                 """,
-                (empresa_id, data_str, qtd, sem_ent, conc, agora_iso()),
+                (empresa_id, data_str, qtd, sem_ent, pronta_val, conc, agora_iso()),
             )
         conn.commit()
     finally:
@@ -2708,6 +2885,147 @@ async def ler_foto_cronograma_ia(file: UploadFile = File(...)):
             status_code=502,
             detail=f"Não foi possível ler o cronograma com o Gemini: {exc}",
         ) from exc
+
+
+# ---------------------------------------------------------------------------
+# Rotas — Perfis de Acesso (Produção / Patroa), Alarme e Conferência
+# ---------------------------------------------------------------------------
+
+def _carregar_config_sistema(conn: sqlite3.Connection) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM config_sistema WHERE id = 1").fetchone()
+    if not row:
+        return {
+            "horarios_alarme": list(SISTEMA_CONFIG_PADRAO["horarios_alarme"]),
+            "alarme_ativo": True,
+            "alarme_som": True,
+            "aviso_antecedencia_min": 30,
+            "pin_padrao": True,
+        }
+    try:
+        horarios = json.loads(row["horarios_alarme_json"] or '["09:00"]')
+        if not isinstance(horarios, list):
+            horarios = ["09:00"]
+    except json.JSONDecodeError:
+        horarios = ["09:00"]
+    return {
+        "horarios_alarme": sorted({h.strip() for h in horarios if re.fullmatch(r"\d{2}:\d{2}", str(h).strip())}),
+        "alarme_ativo": bool(row["alarme_ativo"]),
+        "alarme_som": bool(row["alarme_som"]),
+        "aviso_antecedencia_min": int(row["aviso_antecedencia_min"] or 30),
+        "pin_padrao": row["pin_patroa"] == SISTEMA_CONFIG_PADRAO["pin_patroa"],
+    }
+
+
+@app.get("/api/sistema/config")
+def obter_config_sistema():
+    conn = obter_conexao()
+    try:
+        return _carregar_config_sistema(conn)
+    finally:
+        conn.close()
+
+
+@app.put("/api/sistema/config")
+def atualizar_config_sistema(payload: SistemaConfigUpdate):
+    horarios_limpos = sorted(
+        {h.strip() for h in payload.horarios_alarme if re.fullmatch(r"\d{2}:\d{2}", h.strip())}
+    )
+    if not horarios_limpos:
+        horarios_limpos = ["09:00"]
+
+    conn = obter_conexao()
+    try:
+        conn.execute(
+            """
+            UPDATE config_sistema
+            SET horarios_alarme_json = ?, alarme_ativo = ?, alarme_som = ?,
+                aviso_antecedencia_min = ?, atualizado_em = ?
+            WHERE id = 1
+            """,
+            (
+                json.dumps(horarios_limpos),
+                1 if payload.alarme_ativo else 0,
+                1 if payload.alarme_som else 0,
+                payload.aviso_antecedencia_min,
+                agora_iso(),
+            ),
+        )
+        conn.commit()
+        cfg = _carregar_config_sistema(conn)
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return cfg
+
+
+@app.post("/api/perfil/validar-patroa")
+def validar_pin_patroa(payload: ValidarPinRequest):
+    conn = obter_conexao()
+    try:
+        row = conn.execute("SELECT pin_patroa FROM config_sistema WHERE id = 1").fetchone()
+        pin_real = row["pin_patroa"] if row else SISTEMA_CONFIG_PADRAO["pin_patroa"]
+    finally:
+        conn.close()
+
+    if payload.pin.strip() != pin_real:
+        raise HTTPException(status_code=403, detail="PIN incorreto.")
+    return {"autorizado": True, "perfil": "patroa"}
+
+
+@app.put("/api/perfil/alterar-pin")
+def alterar_pin_patroa(payload: AlterarPinRequest):
+    pin_novo = payload.pin_novo.strip()
+    if not pin_novo.isdigit() or not (4 <= len(pin_novo) <= 8):
+        raise HTTPException(status_code=400, detail="O novo PIN deve ter de 4 a 8 números.")
+
+    conn = obter_conexao()
+    try:
+        row = conn.execute("SELECT pin_patroa FROM config_sistema WHERE id = 1").fetchone()
+        pin_real = row["pin_patroa"] if row else SISTEMA_CONFIG_PADRAO["pin_patroa"]
+        if payload.pin_atual.strip() != pin_real:
+            raise HTTPException(status_code=403, detail="PIN atual incorreto.")
+        conn.execute(
+            "UPDATE config_sistema SET pin_patroa = ?, atualizado_em = ? WHERE id = 1",
+            (pin_novo, agora_iso()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    criar_backup_diario()
+    return {"alterado": True}
+
+
+@app.get("/api/conferencia/{data_str}")
+def obter_conferencia_dia(data_str: str):
+    """Retorna o checklist unificado de conferência (Encomendas prioritárias por horário + Lista de Produção)."""
+    validar_data_iso(data_str)
+    conn = obter_conexao()
+    try:
+        producao = carregar_producao_dia(conn, data_str)
+        todas_enc = _carregar_encomendas_unificadas(conn, data_str)
+    finally:
+        conn.close()
+
+    encomendas_conf = [
+        e for e in todas_enc if (e["data"] == data_str) or (e["atrasada"] and not e["concluida"])
+    ]
+    enc_prontas = sum(1 for e in encomendas_conf if e["pronta"] or e["concluida"])
+    enc_pendentes = len(encomendas_conf) - enc_prontas
+
+    return {
+        "data": data_str,
+        "encomendas": encomendas_conf,
+        "producao": producao["itens"],
+        "totais": {
+            "encomendas_total": len(encomendas_conf),
+            "encomendas_prontas": enc_prontas,
+            "encomendas_pendentes": enc_pendentes,
+            "producao_total": producao["totais"]["produtos_selecionados"],
+            "producao_prontos": producao["totais"]["produtos_prontos"],
+        },
+    }
 
 
 if __name__ == "__main__":

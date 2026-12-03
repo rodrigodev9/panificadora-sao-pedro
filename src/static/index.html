@@ -18,10 +18,19 @@
         <div class="brand-logo-wrap">
           <img src="/static/logo.png" alt="Panificadora São Pedro — Padaria e Confeitaria" class="brand-logo" />
         </div>
-        <button id="btn-hoje" type="button" class="btn-hoje hidden" title="Voltar para hoje">Hoje</button>
+        <div class="header-right-actions">
+          <button id="btn-hoje" type="button" class="btn-hoje hidden" title="Voltar para hoje">Hoje</button>
+          <button id="btn-perfil-atual" type="button" class="perfil-pill perfil-patroa" title="Trocar perfil de acesso">
+            <svg class="btn-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+            <span id="label-perfil-atual">Patroa</span>
+          </button>
+        </div>
       </div>
 
-      <!-- Barra de Data (Produção, Resumo e IA) -->
+      <!-- Barra de Data (Produção, Encomendas e Resumo) -->
       <div id="date-bar" class="date-bar">
         <button id="btn-prev-day" type="button" class="icon-btn" aria-label="Dia anterior">‹</button>
         <label class="date-display" for="input-data">
@@ -39,9 +48,24 @@
 
     <!-- Conteúdo Principal -->
     <main class="app-main">
-      <!-- ABA 1: PRODUÇÃO -->
+      <!-- ALERTA PREVENTIVO DE ENTREGA PRÓXIMA / ATRASADA -->
+      <div id="banner-alerta-entrega" class="alerta-entrega-banner hidden" role="alert">
+        <div class="alerta-entrega-info">
+          <strong id="alerta-entrega-titulo">Atenção: entrega próxima!</strong>
+          <p id="alerta-entrega-detalhe"></p>
+        </div>
+        <button id="btn-alerta-marcar-pronta" type="button" class="btn btn-primary btn-compact">
+          Conferir
+        </button>
+      </div>
+
+      <!-- ABA 1: LISTA DE PRODUÇÃO DO DIA -->
       <section id="tab-producao" class="tab-panel active" aria-labelledby="nav-producao">
         <div class="kpi-strip">
+          <div class="kpi-card">
+            <span class="kpi-label">Prontos</span>
+            <strong id="kpi-itens" class="kpi-value">0/0</strong>
+          </div>
           <div class="kpi-card">
             <span class="kpi-label">Unidades</span>
             <strong id="kpi-unidades" class="kpi-value">0</strong>
@@ -50,17 +74,13 @@
             <span class="kpi-label">Telas</span>
             <strong id="kpi-telas" class="kpi-value">0</strong>
           </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Itens Hoje</span>
-            <strong id="kpi-itens" class="kpi-value">0/0</strong>
-          </div>
         </div>
 
         <div class="action-row-prod">
           <button id="btn-abrir-seletor" type="button" class="btn btn-primary btn-lg flex-1">
-            + Produtos do Dia
+            + Lista do Dia
           </button>
-          <button id="btn-foto-rapida" type="button" class="btn btn-secondary btn-lg" title="Escanear folha impressa pela câmera">
+          <button id="btn-foto-rapida" type="button" class="btn btn-secondary btn-lg only-patroa" title="Escanear folha impressa pela câmera">
             <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 7V5a1 1 0 0 1 1-1h2" />
               <path d="M17 4h2a1 1 0 0 1 1 1v2" />
@@ -70,6 +90,26 @@
               <path d="M7 14h6" />
             </svg>
             <span>Ler Folha</span>
+          </button>
+        </div>
+
+        <!-- Barra de Alarme e Conferência -->
+        <div class="alarme-bar">
+          <button id="btn-abrir-conferencia" type="button" class="alarme-bar-main">
+            <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <div class="prod-info">
+              <strong id="label-alarme-status" class="alarme-bar-title">Conferência • 09:00</strong>
+              <span class="alarme-bar-sub">Toque para conferir encomendas e lista agora</span>
+            </div>
+          </button>
+          <button id="btn-config-alarme" type="button" class="alarme-config-btn" title="Configurar horários do alarme" aria-label="Configurar alarme">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
           </button>
         </div>
 
@@ -85,20 +125,20 @@
         <div id="lista-producao" class="card-list" aria-live="polite"></div>
       </section>
 
-      <!-- ABA 2: ENCOMENDAS (ORDEM DE IMPORTÂNCIA + EMPRESAS FIXAS) -->
+      <!-- ABA 2: ENCOMENDAS (PRIORIDADE POR DATA E HORÁRIO + EMPRESAS FIXAS) -->
       <section id="tab-encomendas" class="tab-panel" aria-labelledby="nav-encomendas">
-        <div class="segmented" role="tablist" aria-label="Visão de encomendas">
+        <div id="enc-subtabs" class="segmented only-patroa" role="tablist" aria-label="Visão de encomendas">
           <button id="subtab-enc-agenda" type="button" class="seg-btn active" data-enc-view="agenda">
-            Por Importância
+            Por Data e Horário
           </button>
           <button id="subtab-enc-empresas" type="button" class="seg-btn" data-enc-view="empresas">
             Empresas Fixas
           </button>
         </div>
 
-        <!-- Sub-visão 1: Agenda ordenada por importância -->
+        <!-- Sub-visão 1: Agenda ordenada automaticamente por data e horário de retirada -->
         <div id="view-enc-agenda" class="subview-stack">
-          <div class="action-row-prod">
+          <div class="action-row-prod only-patroa">
             <button id="btn-nova-encomenda" type="button" class="btn btn-primary btn-lg flex-1">
               + Novo Talão
             </button>
@@ -113,6 +153,10 @@
               </svg>
               <span>Ler Talão</span>
             </button>
+          </div>
+
+          <div class="ordenacao-hint">
+            Prioridade automática: <strong>atrasadas primeiro, depois data e horário de retirada</strong>.
           </div>
 
           <div id="chips-filtro-enc" class="chips-scroll">
@@ -194,7 +238,7 @@
 
       <!-- ABA 3: RESUMO + ESTATÍSTICAS -->
       <section id="tab-resumo" class="tab-panel" aria-labelledby="nav-resumo">
-        <div class="segmented" role="tablist" aria-label="Visão do resumo">
+        <div id="resumo-subtabs" class="segmented only-patroa" role="tablist" aria-label="Visão do resumo">
           <button id="subtab-resumo-dia" type="button" class="seg-btn active" data-resumo-view="dia">
             Resumo do Dia
           </button>
@@ -430,7 +474,7 @@
         <span>Encomendas</span>
       </button>
 
-      <button id="nav-catalogo" type="button" class="nav-btn" data-tab="catalogo">
+      <button id="nav-catalogo" type="button" class="nav-btn only-patroa" data-tab="catalogo">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 6h16" />
           <path d="M4 12h16" />
@@ -451,7 +495,7 @@
         <span>Resumo</span>
       </button>
 
-      <button id="nav-ia" type="button" class="nav-btn" data-tab="ia">
+      <button id="nav-ia" type="button" class="nav-btn only-patroa" data-tab="ia">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 3l2.2 5.3L19.5 10l-5.3 2.2L12 17.5l-2.2-5.3L4.5 10l5.3-1.7L12 3z" />
           <path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z" />
@@ -743,13 +787,8 @@
         <input id="enc-id" type="hidden" />
         <datalist id="datalist-produtos-nomes"></datalist>
 
-        <div class="field-group">
-          <span class="field-label">Ordem de Importância (Prioridade)</span>
-          <div class="segmented segmented-3">
-            <button type="button" class="seg-btn" data-enc-prio="alta"><span class="prio-dot prio-dot-alta"></span> Alta</button>
-            <button type="button" class="seg-btn active" data-enc-prio="normal"><span class="prio-dot prio-dot-normal"></span> Normal</button>
-            <button type="button" class="seg-btn" data-enc-prio="baixa"><span class="prio-dot prio-dot-baixa"></span> Baixa</button>
-          </div>
+        <div class="ordenacao-hint">
+          A prioridade na agenda é automática pela <strong>Data</strong> e pelo <strong>Horário de retirada</strong>.
         </div>
 
         <div class="field-group">
@@ -759,12 +798,12 @@
 
         <div class="two-col-grid">
           <div class="field-group">
-            <label class="field-label" for="enc-data">Data</label>
+            <label class="field-label" for="enc-data">Data de Retirada</label>
             <input id="enc-data" type="date" required class="text-input" />
           </div>
           <div class="field-group">
-            <label class="field-label" for="enc-horario">Horário</label>
-            <input id="enc-horario" type="time" class="text-input" />
+            <label class="field-label" for="enc-horario">Horário de Retirada</label>
+            <input id="enc-horario" type="time" required class="text-input" />
           </div>
         </div>
 
@@ -982,6 +1021,140 @@
           </button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL 9: PERFIL DE ACESSO (PRODUÇÃO vs PATROA COM PIN) -->
+  <div id="modal-perfil" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-perfil">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 id="titulo-modal-perfil" class="modal-title">Perfil de Acesso</h2>
+          <p class="modal-subtitle">Escolha quem está usando este aparelho</p>
+        </div>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-perfil" aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="perfil-cards">
+          <button id="btn-escolher-perfil-producao" type="button" class="perfil-option-card">
+            <strong>Produção (Bancada)</strong>
+            <span>Lista do dia, lançar fornadas, conferência do alarme e marcar encomendas prontas/entregues.</span>
+          </button>
+
+          <button id="btn-escolher-perfil-patroa" type="button" class="perfil-option-card">
+            <strong>Patroa (Acesso Completo)</strong>
+            <span>Tudo da Produção + Catálogo, Fotos, Encomendas completo, Estatísticas, Bruna (IA) e Alarme.</span>
+          </button>
+        </div>
+
+        <!-- Entrada de PIN para liberar Patroa -->
+        <form id="form-pin-patroa" class="stat-card hidden">
+          <div class="field-group">
+            <label class="field-label" for="input-pin-patroa">Digite o PIN da Patroa</label>
+            <input id="input-pin-patroa" type="password" inputmode="numeric" maxlength="8" class="stepper-input" placeholder="••••" autocomplete="off" />
+            <span id="dica-pin-padrao" class="stat-card-hint hidden">PIN inicial padrão: 1234 (você pode alterar depois).</span>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block btn-lg">
+            Entrar como Patroa
+          </button>
+        </form>
+
+        <!-- Alterar PIN (visível somente quando já está no perfil Patroa) -->
+        <form id="form-alterar-pin" class="stat-card hidden">
+          <h3 class="stat-card-title">Alterar PIN da Patroa</h3>
+          <div class="two-col-grid">
+            <div class="field-group">
+              <label class="field-label" for="input-pin-atual">PIN Atual</label>
+              <input id="input-pin-atual" type="password" inputmode="numeric" maxlength="8" class="text-input" placeholder="Atual" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="input-pin-novo">Novo PIN (4-8 dígitos)</label>
+              <input id="input-pin-novo" type="password" inputmode="numeric" maxlength="8" class="text-input" placeholder="Novo" />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-secondary btn-block">
+            Salvar Novo PIN
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 10: CONFIGURAR ALARME DE CONFERÊNCIA -->
+  <div id="modal-config-alarme" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-config-alarme">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 id="titulo-config-alarme" class="modal-title">Alarme de Conferência</h2>
+          <p class="modal-subtitle">Dispara para conferir encomendas e lista do dia</p>
+        </div>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-config-alarme" aria-label="Fechar">✕</button>
+      </div>
+
+      <form id="form-config-alarme" class="modal-body">
+        <label class="checkbox-card compact-check">
+          <input id="cfg-alarme-ativo" type="checkbox" checked />
+          <span>Alarme de conferência ativado</span>
+        </label>
+
+        <label class="checkbox-card compact-check">
+          <input id="cfg-alarme-som" type="checkbox" checked />
+          <span>Tocar som de sino quando disparar</span>
+        </label>
+
+        <div class="field-group">
+          <span class="field-label">Horários de Conferência</span>
+          <div id="lista-horarios-alarme" class="horarios-chips"></div>
+          <div class="search-row">
+            <input id="input-novo-horario-alarme" type="time" class="text-input" value="09:00" />
+            <button id="btn-add-horario-alarme" type="button" class="btn btn-secondary btn-compact">+ Horário</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="cfg-alarme-antecedencia">Alertar antes da retirada da encomenda</label>
+          <select id="cfg-alarme-antecedencia" class="text-input">
+            <option value="15">15 minutos antes</option>
+            <option value="30" selected>30 minutos antes</option>
+            <option value="45">45 minutos antes</option>
+            <option value="60">1 hora antes</option>
+            <option value="120">2 horas antes</option>
+          </select>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block btn-lg">
+          Salvar Alarme
+        </button>
+
+        <button id="btn-testar-alarme" type="button" class="btn btn-secondary btn-block">
+          Testar Som e Abrir Conferência Agora
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 11: HORA DA CONFERÊNCIA (CHECKLIST DE ENCOMENDAS + LISTA DO DIA) -->
+  <div id="modal-conferencia" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="titulo-conferencia">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header conferencia-header">
+        <div>
+          <h2 id="titulo-conferencia" class="modal-title">Hora da Conferência</h2>
+          <p id="subtitulo-conferencia" class="modal-subtitle">Marque o que já está pronto para não deixar nenhum cliente na mão</p>
+        </div>
+        <button type="button" class="icon-btn-sm" data-close-modal="modal-conferencia" aria-label="Fechar">✕</button>
+      </div>
+
+      <div id="conferencia-body" class="seletor-list"></div>
+
+      <div class="modal-footer">
+        <button id="btn-adiar-conferencia" type="button" class="btn btn-secondary">
+          Adiar 10 min
+        </button>
+        <button type="button" class="btn btn-primary" data-close-modal="modal-conferencia">
+          Concluir Conferência
+        </button>
+      </div>
     </div>
   </div>
 
