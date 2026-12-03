@@ -1,0 +1,44 @@
+# Referências privadas (fotos reais de formulários e identidade)
+referencias/
+
+# Variáveis de ambiente e segredos (chaves API Gemini, etc.)
+.env
+.env.*
+!.env.example
+
+# Banco de dados local, backups e dados operacionais reais
+dados/padaria.db
+dados/padaria.db-journal
+dados/padaria.db-wal
+dados/padaria.db-shm
+dados/producao.json
+dados/encomendas.json
+dados/cronogramas.json
+dados/*.local.json
+backups/
+
+# Ambiente Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Dependências e builds
+node_modules/
+dist/
+build/
+.cache/
+
+# Arquivos temporários, logs e sistema operacional
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini

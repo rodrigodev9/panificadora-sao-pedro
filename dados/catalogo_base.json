@@ -1,0 +1,488 @@
+{
+  "versao": "1.0.0",
+  "estabelecimento": "Panificadora São Pedro",
+  "origem": "LISTA DE PROD-PADARIA",
+  "total_produtos": 59,
+  "categorias": [
+    "Massas Especiais",
+    "Pães Tradicionais e Doces",
+    "Roscas Brioche",
+    "Folhados, Sanduíches e Torradas",
+    "Frituras e Biscoitos",
+    "Salgados"
+  ],
+  "produtos": [
+    {
+      "id": "integral-de-forma",
+      "nome": "Integral de Forma",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "sovado-500g",
+      "nome": "Sovado 500g",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "sovadao-650g",
+      "nome": "Sovadão 650g",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "rosca-rainha-500g",
+      "nome": "Rosca Rainha 500g",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-canela",
+      "nome": "Pão Canela",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "rosca-amanteigada",
+      "nome": "Rosca Amanteigada",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-batata-comprido",
+      "nome": "Pão Batata Comprido",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-temperado",
+      "nome": "Pão Temperado",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-cebola",
+      "nome": "Pão de Cebola",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-milho",
+      "nome": "Pão de Milho",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-batata",
+      "nome": "Pão de Batata",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-goiaba-e-catupiry",
+      "nome": "Pão Goiaba e Catupiry",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-catupiry-e-cebola",
+      "nome": "Pão com Catupiry e Cebola",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-cenoura",
+      "nome": "Pão de Cenoura",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-beterraba",
+      "nome": "Pão de Beterraba",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "rosca-de-laranja",
+      "nome": "Rosca de Laranja",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "rosca-malte",
+      "nome": "Rosca Malte",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "rosquinha-caseira",
+      "nome": "Rosquinha Caseira",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-batata-doce",
+      "nome": "Pão Batata Doce",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "rosca-batata-doce",
+      "nome": "Rosca Batata Doce",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "baguete-italiana",
+      "nome": "Baguete Italiana",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "baguete-tres-queijos",
+      "nome": "Baguete Três Queijos",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "baguete-gergelim",
+      "nome": "Baguete Gergelim",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "focaccia-forma",
+      "nome": "Focaccia Forma",
+      "categoria": "Massas Especiais",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-doce",
+      "nome": "Pão Doce",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-hamburguer",
+      "nome": "Pão de Hambúrguer",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-forma",
+      "nome": "Pão de Forma",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "hot-dog-f",
+      "nome": "Hot Dog F.",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "tatuzinho",
+      "nome": "Tatuzinho",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "tatuzao",
+      "nome": "Tatuzão",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "cearense",
+      "nome": "Cearense",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-coco",
+      "nome": "Pão de Coco",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pao-de-creme",
+      "nome": "Pão de Creme",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "creme-com-acucar",
+      "nome": "Creme com Açúcar",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "creme-com-gotas",
+      "nome": "Creme com Gotas",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "creme-com-goiabada",
+      "nome": "Creme com Goiabada",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "marta-rocha",
+      "nome": "Marta Rocha",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "sonho-g",
+      "nome": "Sonho G",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "sonho-p",
+      "nome": "Sonho P",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "donuts",
+      "nome": "Donuts",
+      "categoria": "Pães Tradicionais e Doces",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "redondas-salgadas",
+      "nome": "Redondas Salgadas",
+      "categoria": "Roscas Brioche",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "redondas-doces",
+      "nome": "Redondas Doces",
+      "categoria": "Roscas Brioche",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "tranca-salgada",
+      "nome": "Trança Salgada",
+      "categoria": "Roscas Brioche",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "tranca-doce",
+      "nome": "Trança Doce",
+      "categoria": "Roscas Brioche",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "coco-cremosa",
+      "nome": "Coco Cremosa",
+      "categoria": "Roscas Brioche",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "ninho",
+      "nome": "Ninho",
+      "categoria": "Roscas Brioche",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pastel-feira-sabores",
+      "nome": "Pastel Feira Sabores",
+      "categoria": "Folhados, Sanduíches e Torradas",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "mini-croissant-recheado",
+      "nome": "Mini Croissant Recheado",
+      "categoria": "Folhados, Sanduíches e Torradas",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "croissant-sem-recheio-m",
+      "nome": "Croissant sem Recheio M",
+      "categoria": "Folhados, Sanduíches e Torradas",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "sanduiche-croissant",
+      "nome": "Sanduíche Croissant",
+      "categoria": "Folhados, Sanduíches e Torradas",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "sanduiche-arabe",
+      "nome": "Sanduíche Árabe",
+      "categoria": "Folhados, Sanduíches e Torradas",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "torrada-manteiga",
+      "nome": "Torrada Manteiga",
+      "categoria": "Folhados, Sanduíches e Torradas",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "torrada-pate",
+      "nome": "Torrada Patê",
+      "categoria": "Folhados, Sanduíches e Torradas",
+      "modo_padrao": "unidade",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "bananinha-frita",
+      "nome": "Bananinha Frita",
+      "categoria": "Frituras e Biscoitos",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "biscoito-vovo",
+      "nome": "Biscoito Vovó",
+      "categoria": "Frituras e Biscoitos",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "rosquinha-de-queijo",
+      "nome": "Rosquinha de Queijo",
+      "categoria": "Frituras e Biscoitos",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "coxinha-comum-catupiry",
+      "nome": "Coxinha Comum / Catupiry",
+      "categoria": "Salgados",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "pastel-de-carne",
+      "nome": "Pastel de Carne",
+      "categoria": "Salgados",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    },
+    {
+      "id": "enroladinho",
+      "nome": "Enroladinho",
+      "categoria": "Salgados",
+      "modo_padrao": "tela",
+      "unidades_por_tela": null,
+      "ativo": true
+    }
+  ]
+}
