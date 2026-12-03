@@ -21,10 +21,16 @@ A interface aplica estritamente a paleta artesanal da Panificadora São Pedro, c
 ## 2. Arquitetura e Uso
 
 - **Experiência:** Web App / PWA **mobile-first** com botões grandes e ergonômicos para uso rápido com uma mão no celular durante o turno na padaria, com **Perfis de Acesso** (**Produção** sem senha com 3 abas operacionais e **Patroa** protegido por PIN com todas as **5 abas**: **Produção**, **Encomendas**, **Catálogo**, **Resumo** e **Bruna**).
-- **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:8000`) em `src/app.py` + módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
-- **Banco de Dados:** **SQLite local** em `dados/padaria.db` (modo WAL, chaves estrangeiras ativas), inicializado automaticamente com os **59 produtos** de `dados/catalogo_base.json`.
-- **Backups Rotativos:** Cópias diárias automáticas e seguras (via API `sqlite3.Connection.backup`) em `backups/padaria_AAAA-MM-DD.db`, com retenção rotativa dos últimos **30 dias**.
-- **Segredos e Credenciais:** Chave `GEMINI_API_KEY` armazenada exclusivamente no arquivo `.env` local (bloqueado pelo `.gitignore`), nunca versionada no repositório.
+- **Backend:** Python 3 com **FastAPI** + **Uvicorn** (`0.0.0.0:8000`) em `src/app.py`, camada de persistência em `src/db.py` e módulo de IA em `src/ia.py`, servindo API REST JSON e os arquivos estáticos da interface (`src/static/`).
+- **Banco de Dados (Nuvem + Fallback Local):**
+  - **Firebase Cloud Firestore** (`FirestoreStore` em `src/db.py`): ativado automaticamente quando `GOOGLE_APPLICATION_CREDENTIALS` (caminho do JSON da conta de serviço) ou `FIREBASE_CREDENTIALS_JSON` (conteúdo JSON em variável de ambiente) estiver configurado.
+  - **Fallback SQLite local** (`SQLiteStore` em `dados/padaria.db`, modo WAL + backups diários rotativos em `backups/`): usado automaticamente quando não houver credenciais do Firebase configuradas.
+  - Em ambos os bancos, o catálogo inicial de **59 produtos** de `dados/catalogo_base.json` é populado automaticamente caso a coleção/tabela `produtos` esteja vazia, sempre com contagem estrita em **unidades e telas (zero uso de kg)** e armazenando apenas `foto_url` leve (sem binários pesados no banco).
+- **Segredos e Variáveis de Ambiente (`.env`, bloqueado no `.gitignore`):**
+  - `GEMINI_API_KEY` — chave da API do Google Gemini (usada pela Bruna);
+  - `FIREBASE_PROJECT_ID` — ID do projeto no Firebase;
+  - `GOOGLE_APPLICATION_CREDENTIALS` — caminho local para o arquivo JSON da conta de serviço do Firebase *(ou `FIREBASE_CREDENTIALS_JSON` com o JSON em linha única para deploy em nuvem)*.
+  - Arquivos JSON de credenciais (`*firebase-adminsdk*.json`, `serviceAccount*.json`, `credenciais/`, etc.) também estão bloqueados no `.gitignore`.
 
 ### Como Executar o Servidor Local
 ```bash
@@ -77,15 +83,18 @@ Integrado à aba **Resumo** via alternador **Resumo do Dia | Estatísticas**:
 
 ## 4. Estrutura Técnica Atual
 
-### Tabelas SQLite (`dados/padaria.db`)
-- **`produtos`**: `id` (PK), `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `foto_url` (nullable), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
-- **`producao_diaria`**: `id` (PK), `data` (`AAAA-MM-DD`), `produto_id` (FK), `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `pronto`, `updated_at` — com **índice único `uq_producao_diaria_data_produto (data, produto_id)`**.
-- **`fornadas`**: `id` (PK), `data`, `produto_id` (FK), `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em` — histórico sincronizado com `producao_diaria`.
-- **`config_ia`**: `id` (PK fixo `1`), `nome`, `papel`, `personalidade`, `foto_url` (nullable), `atualizado_em` — armazena a foto de perfil, identidade e texto de personalização da IA (**Bruna**, dona da Panificadora São Pedro).
-- **`encomendas_avulsas`**: `id` (PK), `nome`, `endereco`, `telefone`, `data`, `horario`, `itens_json`, `valor_total`, `valor_entrada`, `status_pagamento`, `prioridade`, `observacoes`, `pronta`, `concluida`, `criado_em`, `atualizado_em`.
-- **`empresas_recorrentes`**: `id` (PK), `nome`, `produto_id` (FK), `produto_nome`, `horario_padrao`, `prioridade`, `observacoes`, `ativo`, `criado_em`, `atualizado_em`.
-- **`cronogramas_diarios`**: `id` (PK), `empresa_id` (FK), `data`, `quantidade`, `sem_entrega` (`1` = `"NÃO"`), `pronta`, `concluida`, `updated_at` — índice único `(empresa_id, data)`.
-- **`config_sistema`**: `id` (PK fixo `1`), `pin_patroa`, `horarios_alarme_json`, `alarme_ativo`, `alarme_som`, `aviso_antecedencia_min`, `atualizado_em`.
+### Persistência Dual: Firebase Cloud Firestore e SQLite (`src/db.py`)
+O endpoint `GET /api/health` informa o banco ativo no campo `banco.backend` (`"firestore"` ou `"sqlite"`).
+
+#### Coleções no Cloud Firestore (equivalentes às tabelas SQLite)
+- **`produtos/{produto_id}`**: `id`, `nome`, `categoria`, `modo_padrao` (`'tela' | 'unidade'`), `unidades_por_tela` (nullable), `foto_url` (URL/caminho leve opcional), `ativo`, `ordem`, `criado_em`, `atualizado_em`.
+- **`producao_diaria/{data}__{produto_id}`**: `id`, `data` (`AAAA-MM-DD`), `produto_id`, `qtd_telas`, `un_por_tela`, `qtd_soltos`, `total_unidades`, `pronto`, `updated_at` — consolida e soma automaticamente as fornadas do mesmo dia em unidades e telas.
+- **`fornadas/{fornada_id}`**: `id`, `data`, `produto_id`, `modo`, `qtd_telas`, `unidades_por_tela`, `soltos`, `total_unidades`, `origem` (`'balcao' | 'encomenda'`), `criado_em`.
+- **`encomendas_avulsas/{id}`**: `id`, `nome`, `endereco`, `telefone`, `data`, `horario`, `itens` (lista de produtos/quantidades), `valor_total`, `valor_entrada`, `status_pagamento`, `prioridade`, `observacoes`, `pronta`, `concluida`, `criado_em`, `atualizado_em`.
+- **`empresas_recorrentes/{id}`**: `id`, `nome`, `produto_id`, `produto_nome`, `horario_padrao`, `prioridade`, `observacoes`, `ativo`, `criado_em`, `atualizado_em`.
+- **`cronogramas_diarios/{empresa_id}__{data}`**: `id`, `empresa_id`, `data`, `quantidade`, `sem_entrega` (`true` = `"NÃO"`), `pronta`, `concluida`, `updated_at`.
+- **`config/ia`**: `nome`, `papel`, `personalidade`, `foto_url`, `atualizado_em`.
+- **`config/sistema`**: `pin_patroa`, `horarios_alarme`, `alarme_ativo`, `alarme_som`, `aviso_antecedencia_min`, `atualizado_em`.
 
 ### Endpoints REST (`src/app.py`)
 - `GET /` | `GET /manifest.json` | `GET /api/health`
@@ -151,20 +160,21 @@ Projeto Padaria/
 │       └── documentacao.md          # Regra permanente obrigatória (always_on)
 ├── .env                             # Chave local GEMINI_API_KEY (ignorado no Git)
 ├── .env.example                     # Modelo seguro de variáveis de ambiente
-├── .gitignore                       # Bloqueia referencias/, .env, padaria.db, backups/, .venv/ e temporários
+├── .gitignore                       # Bloqueia referencias/, .env, JSONs de credenciais Firebase, padaria.db, backups/, .venv/
 ├── .venv/                           # Ambiente virtual Python (ignorado no Git)
 ├── DOCUMENTACAO.md                  # Documento vivo do projeto
-├── requirements.txt                 # Dependências Python (fastapi, uvicorn, python-multipart, google-genai, python-dotenv, pillow)
+├── requirements.txt                 # Dependências Python (fastapi, uvicorn, python-multipart, google-genai, python-dotenv, pillow, firebase-admin)
 ├── backups/                         # Backups diários rotativos do SQLite (ignorado no Git)
 ├── dados/
 │   ├── catalogo_base.json           # Catálogo base com os 59 produtos
 │   ├── fotos_produtos/              # Fotos otimizadas dos produtos (ignorado no Git)
-│   └── padaria.db                   # Banco SQLite local (ignorado no Git)
+│   └── padaria.db                   # Banco SQLite local de fallback (ignorado no Git)
 ├── referencias/
 │   ├── formularios/                 # Fotos reais dos formulários (ignorado no Git)
 │   └── identidade/                  # Referências de identidade visual (ignorado no Git)
 └── src/
-    ├── app.py                       # Backend FastAPI + SQLite + Estatísticas + Desfazer + rotas IA
+    ├── app.py                       # Backend FastAPI (rotas REST, upload de fotos e arquivos estáticos)
+    ├── db.py                        # Camada de persistência dual: Firebase Cloud Firestore + fallback SQLite
     ├── ia.py                        # Integração Gemini API (chat, comandos JSON e leitura de fotos)
     └── static/
         ├── index.html               # Interface mobile-first com 5 abas e logo oficial
@@ -179,6 +189,12 @@ Projeto Padaria/
 ---
 
 ## 7. Histórico de Alterações (Changelog)
+
+### 2026-12-03 — Persistência no Firebase Cloud Firestore com Fallback Automático para SQLite
+- Adicionado `firebase-admin` em `requirements.txt` e instalado no `.venv`.
+- Reforçado `.gitignore` bloqueando credenciais JSON do Firebase (`*firebase-adminsdk*.json`, `serviceAccount*.json`, `credenciais/`, etc.) e documentadas todas as variáveis em `.env.example` (`GEMINI_API_KEY`, `FIREBASE_PROJECT_ID`, `GOOGLE_APPLICATION_CREDENTIALS`, `FIREBASE_CREDENTIALS_JSON`).
+- Criada camada de persistência unificada em `src/db.py` (`FirestoreStore` + fallback automático `SQLiteStore`), cobrindo catálogo (com carga inicial automática de `dados/catalogo_base.json` e `foto_url` leve), produção diária somando fornadas em unidades e telas (zero kg), desfazer, encomendas/empresas/grade mensal, estatísticas e configurações de IA/alarme/PIN.
+- Refatorado `src/app.py` para operar de forma transparente sobre `src/db.py`, expondo o banco ativo em `GET /api/health`.
 
 ### 2026-12-03 — Perfis de Acesso (Produção / Patroa), Lista com Alarme de Conferência e Entregas por Horário
 - Adicionados **Perfis de Acesso** com troca rápida no cabeçalho: **Produção** (bancada, 3 abas operacionais, sem valores financeiros ou exclusões) e **Patroa** (exclusivo protegido por PIN editável em `config_sistema`, padrão inicial `1234`, acesso completo).

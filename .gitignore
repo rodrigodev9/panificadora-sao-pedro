@@ -1,10 +1,17 @@
 # Referências privadas (fotos reais de formulários e identidade)
 referencias/
 
-# Variáveis de ambiente e segredos (chaves API Gemini, etc.)
+# Variáveis de ambiente e segredos (chaves API Gemini, credenciais Firebase, etc.)
 .env
 .env.*
 !.env.example
+*firebase-adminsdk*.json
+*service-account*.json
+serviceAccount*.json
+firebase-credentials*.json
+credentials*.json
+credenciais/
+secrets/
 
 # Banco de dados local, backups e dados operacionais reais
 dados/padaria.db
