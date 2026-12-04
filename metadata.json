@@ -1,0 +1,8 @@
+{
+  "name": "Panificadora São Pedro — Produção",
+  "description": "Controle rápido de produção, encomendas e assistente IA da Panificadora São Pedro",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
